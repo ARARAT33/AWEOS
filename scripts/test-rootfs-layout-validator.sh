@@ -2,6 +2,8 @@
 set -euo pipefail
 
 command -v cc >/dev/null 2>&1 || { echo "ERROR: cc is required for the rootfs validator test." >&2; exit 2; }
+command -v readelf >/dev/null 2>&1 || { echo "ERROR: readelf is required for the rootfs validator test." >&2; exit 2; }
+command -v readlink >/dev/null 2>&1 || { echo "ERROR: readlink is required for the rootfs validator test." >&2; exit 2; }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
