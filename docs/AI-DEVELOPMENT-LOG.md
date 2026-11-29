@@ -877,7 +877,9 @@
 ### Validation status
 - Local isolated shell smoke of the new ELF-copy logic with a dynamically linked C fixture: **PASS**; the PT_INTERP loader was copied with mode 0755 and its shared runtime paths were staged.
 - Local isolated regression of the validator logic: **PASS** for missing-loader rejection, valid executable-loader acceptance, and non-executable-loader rejection. This was a focused reproduction, not a full repository `make test-shell` run.
-- GitHub Actions for this new branch are pending at the time of this log update. No full image, BIOS, UEFI, or AYUI boot PASS is claimed.
+- Exact-head image workflow #46227103987 on code head `75cea16bb7e225a7dce819c16f18d83661013c59`: `/linux` preflight, Rust workspace tests, and the complete shell/rootfs regression step (including the new ELF-loader cases) **PASS**; `Build AWEOS images` is still running, and BIOS/UEFI have not started.
+- Exact-head Userland Validation run #46227104019 is still in progress.
+- No full image, BIOS, UEFI, or AYUI boot PASS is claimed.
 - The prior PR #72 Userland Validation pass and image-build pass are evidence for the parent head only; they do not validate this branch's new ELF-loader checks.
 - No BIOS, UEFI, or AYUI first-frame success is claimed.
 
