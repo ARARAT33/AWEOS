@@ -41,6 +41,23 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          # The image build (Linux kernel, BusyBox, rootfs, initramfs, ISO, disk
+          # image) exhausts the default runner disk: make image failed with
+          # recipe exit code 28 (ENOSPC) during the BusyBox build in image
+          # workflow run #46227485382. Pre-clear preinstalled payloads this
+          # workflow never uses.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/lib/jvm /usr/share/swift /usr/share/miniconda
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          echo '## Disk space before build' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install build dependencies
         run: |
           set -euo pipefail
