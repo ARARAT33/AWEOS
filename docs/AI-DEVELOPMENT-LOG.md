@@ -889,3 +889,21 @@
 3. Re-run BIOS and UEFI independently; require rootfs hand-off and the AYUI compositor first-frame marker in both modes.
 4. If the BIOS exec failure remains, retain the exact `readelf -l` interpreter path and rootfs file/mode diagnostics before changing initramfs or kernel code.
 5. Keep PR #73 stacked on PR #72 and draft until exact-head image and boot checks pass.
+
+## 2026-11-29 — CI runner disk exhaustion (ENOSPC) fix for image builds
+
+### Diagnosis
+- PR #73 exact-head image workflow #46227485382 failed in `Build AWEOS images` with `make: *** [Makefile:46: busybox] Error 28`; recipe exit code 28 is ENOSPC (no space left on device).
+- PR #73 only changes `scripts/build-rootfs.sh` and rootfs validation scripts; nothing touched the BusyBox build or Makefile, so the failure is environmental disk exhaustion on the runner, not a code regression in the ELF-interpreter work.
+- The workflow builds the Linux kernel, BusyBox, rootfs, initramfs, ISO and disk image on an `ubuntu-latest` runner without reclaiming preinstalled payloads (dotnet, Android SDK, GHC, CodeQL, JVMs, Docker images, apt caches).
+
+### Changes
+- `.github/workflows/build-aweos-x86_64.yml`: added a `Free runner disk space` step before dependency installation that removes unused preinstalled payloads, prunes Docker images, and clears apt lists/caches, and reports free disk space in the step summary before the build.
+
+### Validation
+- Exact-head CI for this branch is pending at the time of this log update. No image-build, BIOS, UEFI, or AYUI boot PASS is claimed.
+
+### Remaining issues and next priorities
+1. Require this branch's image workflow to get past the BusyBox build without ENOSPC and reach the QEMU BIOS/UEFI boot tests.
+2. If ENOSPC recurs, reduce the LLVM/lld dependency footprint or move the BusyBox/kernel build trees to the runner's larger secondary mount.
+3. Keep PR #73 draft and stacked on PR #72 until exact-head image build, BIOS and UEFI boot checks pass.
