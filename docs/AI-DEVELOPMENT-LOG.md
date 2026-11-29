@@ -856,3 +856,32 @@
 3. If the fault is a page fault instead of SIGILL, shift diagnosis from ISA to rootfs/init memory layout before touching anything.
 4. Run UEFI independently once BIOS passes; require rootfs hand-off and AYUI compositor first-frame markers in both modes.
 5. Then continue the security backlog: signed AOSIN packages, unprivileged AYUI session, and the Linux sync index/worktree failure (separate branch).
+
+
+## 2026-11-29 run 15 — Diagnose BIOS userspace exec failure and harden ELF loader installation
+
+### Repository and exact-head CI inspection
+- Repository: \`ARARAT33/AWEOS\`; default branch: \`master\` at \`d4d300545558d660abb2127d297d3a00ef017dae\`. The default branch remains separate from the active stacked build-fix PR chain.
+- Open PR #72 is draft and unmerged at head \`a778bd2e268dd3ba326e14e1d696101f923e8197\`, based on PR #71. PR #71 and #70 remain open drafts; no branch or commit was deleted or force-pushed.
+- PR #72 Userland Validation run #46156641920 completed successfully.
+- PR #72 image/boot run #46156641919 completed with failure. The image construction step succeeded, including the pinned musl 1.2.5 archive-set check, baseline BusyBox, rootfs, initramfs, hybrid ISO, and disk image. The BIOS QEMU boot reached rootfs discovery, mounted the embedded rootfs image, completed \`switch_root\`, and printed \`AWEOS ROOTFS READY: mode=aweui\`.
+- The retained artifact \`aweos-build-and-boot-diagnostics\` (artifact #15268631345) contains the exact BIOS failure: \`/sbin/init: exec: line 38: /usr/bin/aweui: not found\`, followed by a PID 1 kernel panic. UEFI did not run because the BIOS check failed first.
+- The rootfs layout validator only checked that \`/usr/bin/aweui\` was non-empty and executable; it did not inspect the ELF \`PT_INTERP\` path. A missing dynamic loader is therefore the leading hypothesis for the execve ENOENT, but the previous artifact did not include the rootfs binary/loader metadata to prove the exact path.
+
+### Changes on \`fix/rootfs-elf-interpreter-20261129\`, stacked directly on PR #72 head
+- \`scripts/build-rootfs.sh\`: inspect each Rust executable's ELF program headers; fail closed if its interpreter or any \`ldd\` dependency is unresolved; copy the interpreter after shared libraries with mode 0755 so it remains executable in the target rootfs. Static ELF binaries are explicitly reported and do not require a loader.
+- \`scripts/validate-rootfs-layout.sh\`: scan installed executable ELF files under \`/bin\`, \`/sbin\`, \`/usr/bin\`, and \`/usr/sbin\`; require each declared interpreter to exist and be executable in the target rootfs. Reject non-absolute and path-traversing interpreter paths.
+- \`scripts/test-rootfs-layout-validator.sh\`: replace the shell-script AYUI fixture with a real dynamically linked ELF fixture; verify that a missing interpreter and a non-executable interpreter are rejected, and that a valid copied interpreter is accepted.
+- No files under \`/linux\` were changed.
+
+### Validation status
+- GitHub Actions for this new branch are pending at the time of this log update. No new local or CI PASS is claimed for these changes yet.
+- The prior PR #72 Userland Validation pass and image-build pass are evidence for the parent head only; they do not validate this branch's new ELF-loader checks.
+- No BIOS, UEFI, or AYUI first-frame success is claimed.
+
+### Remaining issues and next priorities
+1. Require the new branch's Userland Validation to pass, including the dynamic ELF loader regression.
+2. Require the full image workflow to build all Rust binaries, copy their ELF interpreters/dependencies, and pass the rootfs layout validator.
+3. Re-run BIOS and UEFI independently; require rootfs hand-off and the AYUI compositor first-frame marker in both modes.
+4. If the BIOS exec failure remains, retain the exact \`readelf -l\` interpreter path and rootfs file/mode diagnostics before changing initramfs or kernel code.
+5. Keep PR #73 stacked on PR #72 and draft until exact-head image and boot checks pass.
