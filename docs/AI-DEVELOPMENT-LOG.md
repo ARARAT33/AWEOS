@@ -979,3 +979,30 @@
 3. Run BIOS and UEFI boot checks; require rootfs hand-off and `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` in both modes.
 4. If a userspace #UD remains, use the retained serial/targeted QEMU trace to map the faulting RIP to the exact ELF and symbol; do not broaden the memchr exception.
 5. Once boot is reproducible, resume the independent security and network-platform backlog: AYUI IPC, signed AOSIN packages, device identity and service discovery.
+
+
+## 2026-11-30 run 18 — Keep the installer SHA-512 backend within the x86-64 baseline
+
+### Exact-head CI diagnosis
+- Continued from PR #75 head `d64b32a4ed50de88434cd92a44b0515d22d25ea3`, stacked on PR #74. `master` remains unchanged.
+- Userland run #46356102770 passed shell/C regression tests, repository-boundary verification, Cargo metadata validation, and all Rust workspace tests. The production `make userland` step failed while scanning `aweui-installer`.
+- The disassembly identifies the offending code as RustCrypto `sha2::sha512::x86::sha512_compress_x86_64_avx2`, brought in by `pwhash 1.0.0`. The AVX2 instructions were in a dedicated target-feature function, not evidence by themselves that the runtime dispatcher executes it on `qemu64`.
+- Upstream `sha2 0.9` provides a `force-soft` feature that selects the portable SHA-512 implementation instead of compiling the x86 AVX2 backend. The package version used by `pwhash 1.0.0` is `sha2 0.9`, so a direct dependency on that same version enables the feature through Cargo feature unification.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`
+- `AWEUI/installer/Cargo.toml`: explicitly enable `sha2 0.9` with `force-soft`, retaining `pwhash`'s existing password-hashing API while removing its AVX2 backend from the installer binary.
+- `scripts/test-rust-userland-build.sh`: add a regression guard that prevents the portable SHA-2 policy from being removed accidentally.
+- `README.md`: document why the installer uses the portable SHA-2 backend.
+- The existing ISA checker remains strict; no new AVX/AVX2 allowlist was added.
+
+### Validation status
+- Parent exact-head evidence: shell/C regression tests **PASS**; repository boundary **PASS**; Cargo metadata **PASS**; Rust workspace tests **PASS**; userland baseline scan **FAIL** on the SHA-512 AVX2 implementation described above.
+- The image/boot workflow #46356102773 was still building the image at the last status check; no BIOS, UEFI, or AYUI boot result is claimed from it.
+- The new feature-unification change requires fresh exact-head Cargo build and ISA-scan results. This run does not claim that the installer build or boot is fixed until those checks pass.
+- No files under `/linux` were changed; no branch was deleted, no commit was rewritten, no force-push was used, and no pull request was merged.
+
+### Next priorities
+1. Require fresh PR #75 Userland Validation to pass `make userland` and the strict ISA scan for all 12 binaries.
+2. Require the exact-head image workflow to complete image construction and run BIOS and UEFI independently.
+3. If a boot-time `#UD` remains, map its RIP to the exact ELF and symbol; do not relax the ISA checker based only on the presence of runtime-dispatched code.
+4. Once BIOS/UEFI reach the AYUI first-frame marker, return to the network-platform and package-signing backlog.
