@@ -939,3 +939,12 @@
 3. If the Rust executable checker identifies an AVX instruction, trace it to the exact binary/symbol and remove the unguarded ISA use or its enabling dependency feature; do not weaken the baseline checker.
 4. If all Rust executables pass but QEMU still faults, instrument the AYUI launch to capture `/proc/<pid>/maps` and the dynamic loader's loaded-library paths, then inspect the specific shared object. The current trace artifact does not map the RIP.
 5. Keep the PR stack draft until both BIOS and UEFI reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1`.
+
+
+### 2026-11-30 run 16 follow-up — Refine the ISA guard after exact-head CI feedback
+- Exact-head PR run #46353255545 passed the shell/rootfs regression suite, repository-boundary check, Cargo metadata validation, and all Rust workspace tests. Its production release build then stopped on numerous `tzcnt` instructions in `target/release/aweui`.
+- This exposed an over-strict checker rule, not proof that those instructions caused the earlier boot fault. The `F3 0F BC` TZCNT encoding is decoded as BSF on pre-BMI1 CPUs (and `F3 0F BD` LZCNT as BSR), so these encodings do not raise the observed #UD on the baseline CPU. Their zero-input semantics differ, so an unguarded path must not rely on the newer semantics.
+- `scripts/check-x86-64-baseline-isa.sh` now allows those two backward-compatible encodings while continuing to reject AVX/VEX instructions and non-fallback extensions such as ANDN, POPCNT, MOVBE, AES, and other unsupported instructions.
+- `scripts/test-x86-64-baseline-isa.sh` now explicitly accepts TZCNT/LZCNT encodings and continues to reject AVX and non-fallback BMI instructions.
+- A Makefile shell-variable escaping failure in an earlier superseded commit was corrected by moving the build loop into `scripts/build-rust-userland.sh`; `scripts/test-rust-userland-build.sh` exercises the wrapper, preserves caller `RUSTFLAGS`, stages all expected binaries, and rejects an AVX fixture.
+- New exact-head runs for commit `90424614427258da9b9453280e1c47f4f79de96d` are running: userland #46353919693 and image/boot #46353919668. No result from those runs is claimed yet.
