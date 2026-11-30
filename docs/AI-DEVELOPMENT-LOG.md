@@ -948,3 +948,34 @@
 - `scripts/test-x86-64-baseline-isa.sh` now explicitly accepts TZCNT/LZCNT encodings and continues to reject AVX and non-fallback BMI instructions.
 - A Makefile shell-variable escaping failure in an earlier superseded commit was corrected by moving the build loop into `scripts/build-rust-userland.sh`; `scripts/test-rust-userland-build.sh` exercises the wrapper, preserves caller `RUSTFLAGS`, stages all expected binaries, and rejects an AVX fixture.
 - New exact-head runs for commit `90424614427258da9b9453280e1c47f4f79de96d` are running: userland #46353919693 and image/boot #46353919668. No result from those runs is claimed yet.
+
+
+## 2026-11-30 run 17 — Make the x86-64 ISA gate symbol-aware for guarded memchr dispatch
+
+### Starting state and exact-head evidence
+- Continued from PR #75 head `72187c12f36334e28a5dba6c63a156dccfb4319e`, stacked on PR #74; `master` remains unchanged.
+- Userland Validation run #46354040986 passed shell/C regression tests, the repository boundary check, Cargo metadata validation, and all Rust workspace tests. It failed only in `make userland` while scanning `target/release/aweui`.
+- The failure log contained repeated VEX2/VEX3 AVX2 instructions (`vpaddq`, `vpcmpeqb`, `vpbroadcastq`, `vextracti128`, etc.). This matches the previously diagnosed `memchr` x86_64 `find_avx2` runtime-dispatch implementation; it is not evidence that the dispatcher calls AVX2 on `qemu64`.
+- PR #56 previously established the source-backed exception: upstream `memchr` checks CPU and OS AVX state before selecting the AVX2 function pointer, so `qemu64` selects SSE2. That narrow rule had not yet been ported to the current `check-x86-64-baseline-isa.sh`.
+- The current scanner also had a symbol-attribution defect: it removed raw bytes with `--no-show-raw-insn` and attempted to parse symbol labels only inside instruction records. GNU objdump emits symbol headers as separate records, so the checker reported `near symbol <?>` and could not safely apply a symbol-specific exception.
+- Image/boot run #46354040924 on the previous PR #75 head had passed the kernel preflight, Rust tests and shell/rootfs regression step, and was still building images at the last status check. No BIOS, UEFI or AYUI success is inferred from that in-progress run.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`
+- `scripts/check-x86-64-baseline-isa.sh`: retain raw instruction bytes; parse objdump symbol headers separately; allow VEX2/VEX3 only when both the exact mangled `memchr::arch::x86_64::memchr` module path and `find_avx2` suffix match. The exception checks the opcode prefix and does not allow EVEX.
+- The scanner continues to reject unguarded AVX/VEX code, EVEX/AVX-512, BMI/BMI2, MOVBE, POPCNT and the other existing post-baseline instruction set. The allowlist does not match lookalike modules or symbols with extra suffixes.
+- `scripts/test-x86-64-baseline-isa.sh`: add positive fixtures for VEX2 and VEX3 in the exact dispatch symbol and negative fixtures for lookalike/suffixed symbols, EVEX and BMI2; assert that ordinary AVX diagnostics identify the actual symbol.
+- `README.md`: document the x86-64 baseline and the narrow runtime-dispatch exception without claiming broader hardware compatibility.
+
+### Validation
+- Local GNU Binutils 2.44 scanner regression: **PASS**. Baseline code, data-only ET_REL, TZCNT/LZCNT and exact memchr VEX2/VEX3 dispatch were accepted; unguarded AVX, lookalike/suffixed dispatch symbols, EVEX, BMI, malformed ELF and code-less ET_EXEC were rejected.
+- Local Rust-userland wrapper regression with fake Cargo: **PASS**. It preserved caller `RUSTFLAGS`, applied the x86-64 target policy, staged all 12 expected executables, and rejected an unguarded AVX fixture.
+- This execution environment does not provide Cargo/Rust, so a full Rust release build and full `make test-shell` were not run locally.
+- Fresh exact-head GitHub Actions are required after this commit. No new full image, BIOS, UEFI, or AYUI first-frame PASS is claimed.
+- No files under `/linux` were changed. No force-push, branch deletion, commit rewrite, or merge was performed.
+
+### Next priorities
+1. Require fresh PR #75 Userland Validation to pass the production baseline scan for every Rust executable.
+2. Require fresh image construction and rootfs validation on the exact new head.
+3. Run BIOS and UEFI boot checks; require rootfs hand-off and `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` in both modes.
+4. If a userspace #UD remains, use the retained serial/targeted QEMU trace to map the faulting RIP to the exact ELF and symbol; do not broaden the memchr exception.
+5. Once boot is reproducible, resume the independent security and network-platform backlog: AYUI IPC, signed AOSIN packages, device identity and service discovery.
