@@ -56,12 +56,12 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
-      - name: Build all Rust userland binaries
-        run: cargo build --workspace --release
+      - name: Build x86-64 baseline Rust userland binaries
+        run: make userland
 
       - name: Verify expected binaries
         run: |
           set -euo pipefail
           for binary in             aweui aweui-installer aweui-settings aweui-control-center             aweui-file-manager aweui-terminal aweui-system-monitor             aweui-diagnostics aweui-text-editor aweui-calculator             aweui-firstboot-setup aweui-user-app-template; do
-            test -x "target/release/${binary}"
+            test -x "build/${binary}"
           done
