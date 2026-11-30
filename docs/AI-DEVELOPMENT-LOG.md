@@ -1006,3 +1006,30 @@
 2. Require the exact-head image workflow to complete image construction and run BIOS and UEFI independently.
 3. If a boot-time `#UD` remains, map its RIP to the exact ELF and symbol; do not relax the ISA checker based only on the presence of runtime-dispatched code.
 4. Once BIOS/UEFI reach the AYUI first-frame marker, return to the network-platform and package-signing backlog.
+
+## 2026-11-30 run 19 â Attribute the userspace #UD to a concrete rootfs ELF
+
+### Starting state and exact-head evidence
+- Continued from PR #75 head `b3b1140806e6bcd667083650eb5fc8b5c1734454`, stacked on PR #74; `master` remains unchanged.
+- Exact-head CI on that head: Userland Validation run #46357438329 **PASS** (shell/C regression suite, repository boundary, Cargo metadata, Rust workspace tests, production `make userland` ISA scan of all 12 binaries, including the portable SHA-2 installer backend).
+- Exact-head image/boot run #46357457050 failed again in the BIOS QEMU boot with a userspace fault. The run-page annotations only exposed kernel register dumps (RBP/RDX, EFER, GDT/IDT/TR); the faulting RIP and `Code:` bytes were not surfaced, and no rootfs ELF was attributed.
+- The existing targeted in_asm trace (PR #67) re-boots QEMU with `int,in_asm` and annotates the trace tail, but its tail is CPU-state noise, so the actual faulting instruction still has no binary attribution.
+
+### Changes on `fix/fault-rip-elf-mapping-20261130`
+- Add `scripts/map-user-fault-bytes.sh`: parse the kernel oops `Code:` line from the serial log, take the marked faulting byte plus a growing 2/4/6/8-byte signature, and byte-search every rootfs file with GNU `grep -aobP`; each match is emitted as a run-page `::error::` annotation with the exact ELF path and file offset. Fails closed when no signature can be extracted or nothing matches.
+- `scripts/run-qemu-tests.sh`: on a detected user-mode RIP, annotate the `RIP:` and `Code:` evidence lines directly, then run the mapper over `build/rootfs` (override with `AWEOS_FAULT_ELF_ROOTS`). No boot assertion or CPU model was weakened.
+- Add `scripts/test-map-user-fault-bytes.sh` regression and wire it into `make test-shell`.
+- No files under `/linux` were changed; no force push, branch deletion, or merge.
+
+### Validation status
+- Local regression for the mapper: signature extraction (`c5 f9 ef c0 48 89 07 e8` from a kernel-style `Code:` line), fail-closed behavior without a `Code:` line, and fail-closed behavior with no matching rootfs binary: **PASS**.
+- The byte-search path requires GNU `grep -P` (busybox-style grep without `-P` is explicitly skipped with a SKIP marker); the full match path therefore runs on the GitHub Actions runners and is exercised by exact-head CI.
+- The mapper itself was executed against fixture binaries in this run's environment for the parts testable without `grep -P`; no full image or QEMU boot was run here (no local build toolchain).
+- Exact-head GitHub Actions for this branch are required before any fix is claimed. This run does not claim that the boot fault is fixed; it claims only that the next failure will name the exact ELF and offset.
+
+### Next priorities
+1. Require exact-head `make test-shell` and image build to pass on this branch.
+2. On the next BIOS/UEFI userspace fault, read the `AWEOS FAULT MAP MATCH` annotation and `objdump` the named ELF at the reported offset to identify the exact function.
+3. Fix the identified unguarded post-baseline code path; do not broaden the ISA allowlist or the `qemu64` model.
+4. Require BIOS and UEFI to reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` before promoting the PR stack out of draft.
+5. After boot is reproducible, resume the network-platform and package-signing backlog (device identity, service discovery, signed AOSIN packages).
