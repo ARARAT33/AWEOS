@@ -34,12 +34,12 @@ verify-linux verify-linux-readonly:
 
 rust-build:
 	@mkdir -p $(BUILD_DIR)
-	@RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }$(AWEOS_RUST_CPU_FLAGS)" cargo build --workspace --release
+	@RUSTFLAGS="$(strip $(RUSTFLAGS) $(AWEOS_RUST_CPU_FLAGS))" cargo build --workspace --release
 	@set -euo pipefail; \
 	for binary in $(RUST_BINS); do \
-		test -x "target/release/$binary" || { echo "ERROR: missing Rust binary target/release/$binary" >&2; exit 1; }; \
-		bash ./scripts/check-x86-64-baseline-isa.sh "target/release/$binary" || { echo "ERROR: Rust userland binary violates the x86-64 baseline: $binary" >&2; exit 1; }; \
-		cp "target/release/$binary" "$(BUILD_DIR)/$binary"; \
+		test -x "target/release/${binary}" || { echo "ERROR: missing Rust binary target/release/$binary" >&2; exit 1; }; \
+		bash ./scripts/check-x86-64-baseline-isa.sh "target/release/$binary" || { echo "ERROR: Rust userland binary violates the x86-64 baseline: ${binary}" >&2; exit 1; }; \
+		cp "target/release/$binary" "$(BUILD_DIR)/${binary}"; \
 	done
 
 userland: rust-build
