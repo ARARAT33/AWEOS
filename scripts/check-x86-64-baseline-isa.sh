@@ -29,7 +29,7 @@ elf_type="$(printf '%s\n' "$header" | awk -F: '/Type:/ {sub(/^[[:space:]]+/, "",
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/aweos-isa-check.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT
 disassembly="$work_dir/disassembly"
-if ! objdump -d --no-show-raw-insn "$binary" >"$disassembly"; then
+if ! objdump -d "$binary" >"$disassembly"; then
     echo "ERROR: objdump could not disassemble $binary." >&2
     exit 1
 fi
@@ -68,26 +68,50 @@ if ! grep -Eq '^[[:space:]]*[[:xdigit:]]+:' "$disassembly"; then
 fi
 
 if awk '
+    # Symbol headers are separate objdump records, not instruction lines.
+    # Track them explicitly so the allowlist can never silently degrade to <?>.
+    /^[[:space:]]*[[:xdigit:]]+[[:space:]]+<[^>]+>:[[:space:]]*$/ {
+        sym = $0
+        sub(/^[^<]*</, "", sym)
+        sub(/>:[[:space:]]*$/, "", sym)
+        next
+    }
     /^[[:space:]]*[[:xdigit:]]+:/ {
-        if ($0 ~ /^[[:space:]]*[[:xdigit:]]+ </) {
-            sym = $0
-            sub(/[^<]*</, "", sym)
-            sub(/>[[:space:]]*:.*$/, "", sym)
-        }
         instruction = $0
         sub(/^[[:space:]]*[[:xdigit:]]+:[[:space:]]*/, "", instruction)
         split(instruction, fields, /[[:space:]]+/)
-        mnemonic = fields[1]
-        if ((mnemonic ~ /^v[a-z][[:alnum:]]*$/ && mnemonic != "verr" && mnemonic != "verw") ||
+
+        # objdump -d includes raw bytes before the mnemonic. Find the first
+        # opcode byte after legacy/REX prefixes so EVEX (0x62) cannot be
+        # mistaken for an allowlisted VEX2/VEX3 encoding.
+        i = 1
+        first_opcode = ""
+        while (length(fields[i]) == 2 && fields[i] ~ /^[[:xdigit:]]+$/) {
+            byte = tolower(fields[i])
+            if (byte !~ /^(f0|f2|f3|2e|36|3e|26|64|65|66|67)$/ && byte !~ /^4[0-9a-f]$/) {
+                first_opcode = byte
+                break
+            }
+            i++
+        }
+        while (length(fields[i]) == 2 && fields[i] ~ /^[[:xdigit:]]+$/) i++
+        mnemonic = tolower(fields[i])
+
+        is_vex_mnemonic = (mnemonic ~ /^v[a-z][[:alnum:]]*$/ && mnemonic != "verr" && mnemonic != "verw")
+        is_memchr_avx2_dispatch = (sym ~ /_6memchr4arch6x86_646memchr.*find_avx2$/)
+        if (is_vex_mnemonic && is_memchr_avx2_dispatch &&
+            (first_opcode == "c4" || first_opcode == "c5")) {
+            next
+        }
+
+        if (is_vex_mnemonic ||
             mnemonic ~ /^(andn|bextr|blsi|blsmsk|blsr|mulx|pdep|pext|rorx|sarx|shlx|shrx|popcnt|movbe|crc32|rdrand|rdseed|adcx|adox|aesenc|aesenclast|aesdec|aesdeclast|aesimc|aeskeygenassist|pclmulqdq)$/) {
-            # Tagged with ERROR so CI diagnostics steps surface the exact
-            # offending instruction as a run-page annotation.
-            print "ERROR: Unsupported non-baseline x86-64 instruction near symbol <" (sym ? sym : "?") ">: " $0 > "/dev/stderr"
-            print "Unsupported non-baseline x86-64 instruction near symbol: " $0 > "/dev/stderr"
+            print "ERROR: Unsupported non-baseline x86-64 instruction near symbol <" (sym ? sym : "?") ">: " $0 >"/dev/stderr"
             found = 1
         }
     }
     END { exit found ? 1 : 0 }
+
 ' "$disassembly"; then
     echo "PASS: $binary contains no detected AVX or non-fallback post-baseline instructions."
 else
