@@ -103,7 +103,7 @@ test_boot() {
     if grep -qiE "kernel panic|unable to mount root fs|VFS: Cannot open root device" "${logfile}"; then
         echo "FAIL: kernel/root-filesystem failure detected in ${mode} log." >&2
         annotate_log_tail "${logfile}" "${mode} serial"
-        annotate_log_tail "${debuglog}" "${mode}$QEMU debug"
+        annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
     fi
 
