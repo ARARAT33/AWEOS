@@ -143,4 +143,3 @@ grep -qi 'vpxord' "$WORK_DIR/memchr-evex.out"
 grep -qi 'shrx' "$WORK_DIR/memchr-bmi2.out"
 
 echo "PASS: ISA checker accepts baseline, data-only ET_REL, TZCNT/LZCNT and guarded memchr VEX2/VEX3 dispatch; rejects unguarded AVX, lookalike/suffixed symbols, EVEX, BMI, invalid ELF and code-less ET_EXEC."
- userland ISA checker accepts baseline and data-only ET_REL, and rejects AVX, non-fallback BMI, invalid ELF and code-less ET_EXEC fixtures while accepting backward-compatible TZCNT/LZCNT encodings."
