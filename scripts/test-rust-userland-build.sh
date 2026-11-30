@@ -7,6 +7,10 @@ command -v objdump >/dev/null 2>&1 || { echo "ERROR: objdump is required." >&2; 
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+if ! grep -Fqx 'sha2 = { version = "0.9", features = ["force-soft"] }' "$REPO_ROOT/AWEUI/installer/Cargo.toml"; then
+    echo "ERROR: installer must force sha2 0.9's portable backend for the x86-64 baseline." >&2
+    exit 1
+fi
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/aweos-rust-userland-test.XXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
 
