@@ -907,3 +907,35 @@
 1. Require this branch's image workflow to get past the BusyBox build without ENOSPC and reach the QEMU BIOS/UEFI boot tests.
 2. If ENOSPC recurs, reduce the LLVM/lld dependency footprint or move the BusyBox/kernel build trees to the runner's larger secondary mount.
 3. Keep PR #73 draft and stacked on PR #72 until exact-head image build, BIOS and UEFI boot checks pass.
+
+
+## 2026-11-30 run 16 — Diagnose the remaining BIOS userspace #UD and enforce the x86-64 baseline across Rust userland
+
+### Exact-head evidence and diagnosis
+- Repository default branch remains `master` at `d4d300545558d660abb2127d297d3a00ef017dae`; no changes were made to `master`.
+- The current build chain remains stacked: PR #73 fixes ELF interpreter staging; PR #74 (`ci/free-runner-disk-space-20261129`) is based on PR #73 and reclaims unused hosted-runner disk space.
+- PR #74 image workflow run #46271098238 completed the runner cleanup, Rust workspace tests, shell/rootfs regression tests, kernel build, BusyBox build, rootfs validation, initramfs, hybrid ISO, and disk image successfully. The previous ENOSPC failure is therefore cleared on this exact head.
+- BIOS QEMU still fails after `AWEOS ROOTFS READY: mode=aweui`. The process is `aweui` (PID 1); Linux reports `asm_exc_invalid_op`, user RIP `0x7f0e8a900cc1`, and opcode bytes beginning `c5 f9 ef c0 c5 fe 7f 44 24 30 c5 fe 7f 44 24 50`. These are VEX/AVX instructions, incompatible with the intended x86-64 baseline QEMU CPU. The resulting PID 1 exit code is `0x00000004`.
+- The captured control register state includes `CR4=000006f0` (OSXSAVE bit 18 is not set), consistent with the guest not enabling AVX state.
+- Artifact #15314886759 retains the BIOS serial log and targeted trace. The existing QEMU address-filtered trace did not provide disassembly around the userspace RIP; it mostly contains interrupt/CPU-state records, so the exact mapped ELF/shared object is not yet proven. Do not attribute the instruction to a particular crate or library without further evidence.
+- The BIOS failure stops the combined test before UEFI; no UEFI or AYUI first-frame PASS is claimed.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`, based on PR #74 head `4152ffcf95bf8155ec98cf917b3a09a2e5c876c1`
+- `Makefile`: compile all Rust workspace release binaries with `-C target-cpu=x86-64`, preserve caller-supplied `RUSTFLAGS`, and run the existing disassembly-based x86-64 ISA checker against every packaged Rust executable before copying it into `build/`.
+- `scripts/validate-rootfs-layout.sh`: validate the ISA of every executable ELF found under `/bin`, `/sbin`, `/usr/bin`, and `/usr/sbin`, in addition to the existing ELF interpreter and rootfs checks.
+- `scripts/test-rootfs-layout-validator.sh`: add an AVX-encoded ELF fixture and require the production rootfs validator to reject it; keep the existing missing/non-executable interpreter regressions.
+- `.github/workflows/validate-userland.yml`: build via `make userland` so the userland CI job exercises the same baseline flags and ISA gate as the image build.
+- `scripts/run-qemu-tests.sh`: explicitly boot BIOS and UEFI tests with `-cpu qemu64` rather than relying on QEMU's implicit CPU default.
+- `scripts/test-qemu-runner-invocation.sh`: assert that the QEMU runner pins the baseline CPU model.
+- No files under `/linux` were changed. No branch was deleted, no commit was rewritten, no force push was used, and no pull request was merged.
+
+### Validation status
+- Evidence from parent PR #74 run #46271098238: runner disk cleanup **PASS**; Rust workspace tests **PASS**; shell/rootfs regression tests **PASS**; complete image build **PASS**; BIOS boot **FAIL** with the AVX #UD above; UEFI was not reached.
+- The changes in this run have been committed to a separate branch. Exact-head CI for this new branch has not yet completed; no new test PASS, BIOS boot, UEFI boot, or AYUI first-frame success is claimed.
+
+### Remaining issues and next priorities
+1. Require exact-head userland CI to pass the AVX fixture rejection and baseline compilation checks for every Rust executable.
+2. Require exact-head image CI to build and validate the rootfs, then rerun BIOS and UEFI independently with the explicit `qemu64` model.
+3. If the Rust executable checker identifies an AVX instruction, trace it to the exact binary/symbol and remove the unguarded ISA use or its enabling dependency feature; do not weaken the baseline checker.
+4. If all Rust executables pass but QEMU still faults, instrument the AYUI launch to capture `/proc/<pid>/maps` and the dynamic loader's loaded-library paths, then inspect the specific shared object. The current trace artifact does not map the RIP.
+5. Keep the PR stack draft until both BIOS and UEFI reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1`.
