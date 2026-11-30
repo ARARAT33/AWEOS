@@ -29,6 +29,20 @@ _start:
     andn %eax, %ebx, %ecx
     ret
 ASM
+cat >"${WORK_DIR}/tzcnt.S" <<'ASM'
+.text
+.globl _start
+_start:
+    tzcnt %eax, %ecx
+    ret
+ASM
+cat >"${WORK_DIR}/lzcnt.S" <<'ASM'
+.text
+.globl _start
+_start:
+    lzcnt %eax, %ecx
+    ret
+ASM
 cat >"${WORK_DIR}/data-only.S" <<'ASM'
 .section .rodata
 .globl archive_data_only
@@ -39,12 +53,16 @@ ASM
 cc -nostdlib -no-pie -Wl,-e,_start "${WORK_DIR}/baseline.S" -o "${WORK_DIR}/baseline.elf"
 cc -nostdlib -no-pie -mavx -Wl,-e,_start "${WORK_DIR}/avx.S" -o "${WORK_DIR}/avx.elf"
 cc -nostdlib -no-pie -mbmi -Wl,-e,_start "${WORK_DIR}/bmi.S" -o "${WORK_DIR}/bmi.elf"
+cc -nostdlib -no-pie -mbmi -Wl,-e,_start "${WORK_DIR}/tzcnt.S" -o "${WORK_DIR}/tzcnt.elf"
+cc -nostdlib -no-pie -mlzcnt -Wl,-e,_start "${WORK_DIR}/lzcnt.S" -o "${WORK_DIR}/lzcnt.elf"
 cc -c "${WORK_DIR}/data-only.S" -o "${WORK_DIR}/data-only.o"
 cc -nostdlib -no-pie -Wl,-e,archive_data_only "${WORK_DIR}/data-only.S" -o "${WORK_DIR}/data-only-exec.elf"
 printf 'not an ELF file\n' >"${WORK_DIR}/invalid.elf"
 
 bash "${CHECKER}" "${WORK_DIR}/baseline.elf"
 bash "${CHECKER}" "${WORK_DIR}/data-only.o"
+bash "${CHECKER}" "${WORK_DIR}/tzcnt.elf"
+bash "${CHECKER}" "${WORK_DIR}/lzcnt.elf"
 if bash "${CHECKER}" "${WORK_DIR}/data-only-exec.elf" >"${WORK_DIR}/data-only-exec.out" 2>&1; then
     echo "ERROR: ISA checker accepted a non-relocatable data-only executable." >&2
     exit 1
@@ -60,4 +78,4 @@ grep -q 'vmovdqa' "${WORK_DIR}/avx.out"
 grep -q 'near symbol' "${WORK_DIR}/avx.out"
 grep -q 'andn' "${WORK_DIR}/bmi.out"
 
-echo "PASS: userland ISA checker accepts baseline and data-only ET_REL, and rejects AVX, BMI, invalid ELF and code-less ET_EXEC fixtures."
+echo "PASS: userland ISA checker accepts baseline and data-only ET_REL, and rejects AVX, non-fallback BMI, invalid ELF and code-less ET_EXEC fixtures while accepting backward-compatible TZCNT/LZCNT encodings."
