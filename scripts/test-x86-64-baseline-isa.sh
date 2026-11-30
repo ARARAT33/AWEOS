@@ -56,11 +56,6 @@ cc -nostdlib -no-pie -mbmi -Wl,-e,_start "${WORK_DIR}/bmi.S" -o "${WORK_DIR}/bmi
 cc -nostdlib -no-pie -mbmi -Wl,-e,_start "${WORK_DIR}/tzcnt.S" -o "${WORK_DIR}/tzcnt.elf"
 cc -nostdlib -no-pie -mlzcnt -Wl,-e,_start "${WORK_DIR}/lzcnt.S" -o "${WORK_DIR}/lzcnt.elf"
 cc -c "${WORK_DIR}/data-only.S" -o "${WORK_DIR}/data-only.o"
-cc -c "$WORK_DIR/memchr-dispatch.S" -o "$WORK_DIR/memchr-dispatch.o"
-cc -c "$WORK_DIR/memchr-lookalike.S" -o "$WORK_DIR/memchr-lookalike.o"
-cc -c "$WORK_DIR/memchr-suffix.S" -o "$WORK_DIR/memchr-suffix.o"
-cc -c "$WORK_DIR/memchr-evex.S" -o "$WORK_DIR/memchr-evex.o"
-cc -c "$WORK_DIR/memchr-bmi2.S" -o "$WORK_DIR/memchr-bmi2.o"
 cc -nostdlib -no-pie -Wl,-e,archive_data_only "${WORK_DIR}/data-only.S" -o "${WORK_DIR}/data-only-exec.elf"
 
 cat >"$WORK_DIR/memchr-dispatch.S" <<'ASM'
@@ -104,6 +99,12 @@ _RNvNvNtNtNtCsdUDvdapExkK_6memchr4arch6x86_646memchr11memrchr_raw9find_avx2:
     .byte 0xc4, 0xe2, 0xfb, 0xf7, 0xca
     ret
 ASM
+
+cc -c "$WORK_DIR/memchr-dispatch.S" -o "$WORK_DIR/memchr-dispatch.o"
+cc -c "$WORK_DIR/memchr-lookalike.S" -o "$WORK_DIR/memchr-lookalike.o"
+cc -c "$WORK_DIR/memchr-suffix.S" -o "$WORK_DIR/memchr-suffix.o"
+cc -c "$WORK_DIR/memchr-evex.S" -o "$WORK_DIR/memchr-evex.o"
+cc -c "$WORK_DIR/memchr-bmi2.S" -o "$WORK_DIR/memchr-bmi2.o"
 
 printf 'not an ELF file\n' >"${WORK_DIR}/invalid.elf"
 
