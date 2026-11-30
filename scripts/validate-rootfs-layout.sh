@@ -3,6 +3,7 @@ set -euo pipefail
 
 BUILD_DIR="${1:-build}"
 ROOTFS_DIR="${BUILD_DIR}/rootfs"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fail() {
     echo "ERROR: $*" >&2
@@ -44,6 +45,10 @@ for search_dir in "$ROOTFS_DIR/bin" "$ROOTFS_DIR/sbin" "$ROOTFS_DIR/usr/bin" "$R
             continue
         fi
 
+        if ! bash "${SCRIPT_DIR}/check-x86-64-baseline-isa.sh" "$executable"; then
+            fail "executable violates the x86-64 baseline ISA: $executable"
+        fi
+
         interpreter="$(LC_ALL=C readelf -l "$executable" | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')"
         [ -n "$interpreter" ] || continue
 
@@ -71,8 +76,6 @@ for search_dir in "$ROOTFS_DIR/bin" "$ROOTFS_DIR/sbin" "$ROOTFS_DIR/usr/bin" "$R
             fail "ELF interpreter is missing or not executable: $interpreter (required by $executable)"
     done < <(find "$search_dir" -type f -perm /111 -print0)
 done
-bash "$(dirname "${BASH_SOURCE[0]}")/check-x86-64-baseline-isa.sh" "${ROOTFS_DIR}/bin/busybox" || fail "/bin/busybox contains unsupported x86-64 instructions"
-
 awk -F: 'BEGIN { ok=0 } $1 == "aweos" && $3 == "1000" { ok=1 } END { exit ok ? 0 : 1 }' "${ROOTFS_DIR}/etc/passwd" \
     || fail "the aweos user with UID 1000 is missing from /etc/passwd"
 

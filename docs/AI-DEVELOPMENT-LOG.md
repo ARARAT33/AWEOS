@@ -907,3 +907,102 @@
 1. Require this branch's image workflow to get past the BusyBox build without ENOSPC and reach the QEMU BIOS/UEFI boot tests.
 2. If ENOSPC recurs, reduce the LLVM/lld dependency footprint or move the BusyBox/kernel build trees to the runner's larger secondary mount.
 3. Keep PR #73 draft and stacked on PR #72 until exact-head image build, BIOS and UEFI boot checks pass.
+
+
+## 2026-11-30 run 16 — Diagnose the remaining BIOS userspace #UD and enforce the x86-64 baseline across Rust userland
+
+### Exact-head evidence and diagnosis
+- Repository default branch remains `master` at `d4d300545558d660abb2127d297d3a00ef017dae`; no changes were made to `master`.
+- The current build chain remains stacked: PR #73 fixes ELF interpreter staging; PR #74 (`ci/free-runner-disk-space-20261129`) is based on PR #73 and reclaims unused hosted-runner disk space.
+- PR #74 image workflow run #46271098238 completed the runner cleanup, Rust workspace tests, shell/rootfs regression tests, kernel build, BusyBox build, rootfs validation, initramfs, hybrid ISO, and disk image successfully. The previous ENOSPC failure is therefore cleared on this exact head.
+- BIOS QEMU still fails after `AWEOS ROOTFS READY: mode=aweui`. The process is `aweui` (PID 1); Linux reports `asm_exc_invalid_op`, user RIP `0x7f0e8a900cc1`, and opcode bytes beginning `c5 f9 ef c0 c5 fe 7f 44 24 30 c5 fe 7f 44 24 50`. These are VEX/AVX instructions, incompatible with the intended x86-64 baseline QEMU CPU. The resulting PID 1 exit code is `0x00000004`.
+- The captured control register state includes `CR4=000006f0` (OSXSAVE bit 18 is not set), consistent with the guest not enabling AVX state.
+- Artifact #15314886759 retains the BIOS serial log and targeted trace. The existing QEMU address-filtered trace did not provide disassembly around the userspace RIP; it mostly contains interrupt/CPU-state records, so the exact mapped ELF/shared object is not yet proven. Do not attribute the instruction to a particular crate or library without further evidence.
+- The BIOS failure stops the combined test before UEFI; no UEFI or AYUI first-frame PASS is claimed.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`, based on PR #74 head `4152ffcf95bf8155ec98cf917b3a09a2e5c876c1`
+- `Makefile`: compile all Rust workspace release binaries with `-C target-cpu=x86-64`, preserve caller-supplied `RUSTFLAGS`, and run the existing disassembly-based x86-64 ISA checker against every packaged Rust executable before copying it into `build/`.
+- `scripts/validate-rootfs-layout.sh`: validate the ISA of every executable ELF found under `/bin`, `/sbin`, `/usr/bin`, and `/usr/sbin`, in addition to the existing ELF interpreter and rootfs checks.
+- `scripts/test-rootfs-layout-validator.sh`: add an AVX-encoded ELF fixture and require the production rootfs validator to reject it; keep the existing missing/non-executable interpreter regressions.
+- `.github/workflows/validate-userland.yml`: build via `make userland` so the userland CI job exercises the same baseline flags and ISA gate as the image build.
+- `scripts/run-qemu-tests.sh`: explicitly boot BIOS and UEFI tests with `-cpu qemu64` rather than relying on QEMU's implicit CPU default.
+- `scripts/test-qemu-runner-invocation.sh`: assert that the QEMU runner pins the baseline CPU model.
+- No files under `/linux` were changed. No branch was deleted, no commit was rewritten, no force push was used, and no pull request was merged.
+
+### Validation status
+- Evidence from parent PR #74 run #46271098238: runner disk cleanup **PASS**; Rust workspace tests **PASS**; shell/rootfs regression tests **PASS**; complete image build **PASS**; BIOS boot **FAIL** with the AVX #UD above; UEFI was not reached.
+- The changes in this run have been committed to a separate branch. Exact-head CI for this new branch has not yet completed; no new test PASS, BIOS boot, UEFI boot, or AYUI first-frame success is claimed.
+
+### Remaining issues and next priorities
+1. Require exact-head userland CI to pass the AVX fixture rejection and baseline compilation checks for every Rust executable.
+2. Require exact-head image CI to build and validate the rootfs, then rerun BIOS and UEFI independently with the explicit `qemu64` model.
+3. If the Rust executable checker identifies an AVX instruction, trace it to the exact binary/symbol and remove the unguarded ISA use or its enabling dependency feature; do not weaken the baseline checker.
+4. If all Rust executables pass but QEMU still faults, instrument the AYUI launch to capture `/proc/<pid>/maps` and the dynamic loader's loaded-library paths, then inspect the specific shared object. The current trace artifact does not map the RIP.
+5. Keep the PR stack draft until both BIOS and UEFI reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1`.
+
+
+### 2026-11-30 run 16 follow-up — Refine the ISA guard after exact-head CI feedback
+- Exact-head PR run #46353255545 passed the shell/rootfs regression suite, repository-boundary check, Cargo metadata validation, and all Rust workspace tests. Its production release build then stopped on numerous `tzcnt` instructions in `target/release/aweui`.
+- This exposed an over-strict checker rule, not proof that those instructions caused the earlier boot fault. The `F3 0F BC` TZCNT encoding is decoded as BSF on pre-BMI1 CPUs (and `F3 0F BD` LZCNT as BSR), so these encodings do not raise the observed #UD on the baseline CPU. Their zero-input semantics differ, so an unguarded path must not rely on the newer semantics.
+- `scripts/check-x86-64-baseline-isa.sh` now allows those two backward-compatible encodings while continuing to reject AVX/VEX instructions and non-fallback extensions such as ANDN, POPCNT, MOVBE, AES, and other unsupported instructions.
+- `scripts/test-x86-64-baseline-isa.sh` now explicitly accepts TZCNT/LZCNT encodings and continues to reject AVX and non-fallback BMI instructions.
+- A Makefile shell-variable escaping failure in an earlier superseded commit was corrected by moving the build loop into `scripts/build-rust-userland.sh`; `scripts/test-rust-userland-build.sh` exercises the wrapper, preserves caller `RUSTFLAGS`, stages all expected binaries, and rejects an AVX fixture.
+- New exact-head runs for commit `90424614427258da9b9453280e1c47f4f79de96d` are running: userland #46353919693 and image/boot #46353919668. No result from those runs is claimed yet.
+
+
+## 2026-11-30 run 17 — Make the x86-64 ISA gate symbol-aware for guarded memchr dispatch
+
+### Starting state and exact-head evidence
+- Continued from PR #75 head `72187c12f36334e28a5dba6c63a156dccfb4319e`, stacked on PR #74; `master` remains unchanged.
+- Userland Validation run #46354040986 passed shell/C regression tests, the repository boundary check, Cargo metadata validation, and all Rust workspace tests. It failed only in `make userland` while scanning `target/release/aweui`.
+- The failure log contained repeated VEX2/VEX3 AVX2 instructions (`vpaddq`, `vpcmpeqb`, `vpbroadcastq`, `vextracti128`, etc.). This matches the previously diagnosed `memchr` x86_64 `find_avx2` runtime-dispatch implementation; it is not evidence that the dispatcher calls AVX2 on `qemu64`.
+- PR #56 previously established the source-backed exception: upstream `memchr` checks CPU and OS AVX state before selecting the AVX2 function pointer, so `qemu64` selects SSE2. That narrow rule had not yet been ported to the current `check-x86-64-baseline-isa.sh`.
+- The current scanner also had a symbol-attribution defect: it removed raw bytes with `--no-show-raw-insn` and attempted to parse symbol labels only inside instruction records. GNU objdump emits symbol headers as separate records, so the checker reported `near symbol <?>` and could not safely apply a symbol-specific exception.
+- Image/boot run #46354040924 on the previous PR #75 head had passed the kernel preflight, Rust tests and shell/rootfs regression step, and was still building images at the last status check. No BIOS, UEFI or AYUI success is inferred from that in-progress run.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`
+- `scripts/check-x86-64-baseline-isa.sh`: retain raw instruction bytes; parse objdump symbol headers separately; allow VEX2/VEX3 only when both the exact mangled `memchr::arch::x86_64::memchr` module path and `find_avx2` suffix match. The exception checks the opcode prefix and does not allow EVEX.
+- The scanner continues to reject unguarded AVX/VEX code, EVEX/AVX-512, BMI/BMI2, MOVBE, POPCNT and the other existing post-baseline instruction set. The allowlist does not match lookalike modules or symbols with extra suffixes.
+- `scripts/test-x86-64-baseline-isa.sh`: add positive fixtures for VEX2 and VEX3 in the exact dispatch symbol and negative fixtures for lookalike/suffixed symbols, EVEX and BMI2; assert that ordinary AVX diagnostics identify the actual symbol.
+- `README.md`: document the x86-64 baseline and the narrow runtime-dispatch exception without claiming broader hardware compatibility.
+
+### Validation
+- Local GNU Binutils 2.44 scanner regression: **PASS**. Baseline code, data-only ET_REL, TZCNT/LZCNT and exact memchr VEX2/VEX3 dispatch were accepted; unguarded AVX, lookalike/suffixed dispatch symbols, EVEX, BMI, malformed ELF and code-less ET_EXEC were rejected.
+- Local Rust-userland wrapper regression with fake Cargo: **PASS**. It preserved caller `RUSTFLAGS`, applied the x86-64 target policy, staged all 12 expected executables, and rejected an unguarded AVX fixture.
+- This execution environment does not provide Cargo/Rust, so a full Rust release build and full `make test-shell` were not run locally.
+- Fresh exact-head GitHub Actions are required after this commit. No new full image, BIOS, UEFI, or AYUI first-frame PASS is claimed.
+- No files under `/linux` were changed. No force-push, branch deletion, commit rewrite, or merge was performed.
+
+### Next priorities
+1. Require fresh PR #75 Userland Validation to pass the production baseline scan for every Rust executable.
+2. Require fresh image construction and rootfs validation on the exact new head.
+3. Run BIOS and UEFI boot checks; require rootfs hand-off and `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` in both modes.
+4. If a userspace #UD remains, use the retained serial/targeted QEMU trace to map the faulting RIP to the exact ELF and symbol; do not broaden the memchr exception.
+5. Once boot is reproducible, resume the independent security and network-platform backlog: AYUI IPC, signed AOSIN packages, device identity and service discovery.
+
+
+## 2026-11-30 run 18 — Keep the installer SHA-512 backend within the x86-64 baseline
+
+### Exact-head CI diagnosis
+- Continued from PR #75 head `d64b32a4ed50de88434cd92a44b0515d22d25ea3`, stacked on PR #74. `master` remains unchanged.
+- Userland run #46356102770 passed shell/C regression tests, repository-boundary verification, Cargo metadata validation, and all Rust workspace tests. The production `make userland` step failed while scanning `aweui-installer`.
+- The disassembly identifies the offending code as RustCrypto `sha2::sha512::x86::sha512_compress_x86_64_avx2`, brought in by `pwhash 1.0.0`. The AVX2 instructions were in a dedicated target-feature function, not evidence by themselves that the runtime dispatcher executes it on `qemu64`.
+- Upstream `sha2 0.9` provides a `force-soft` feature that selects the portable SHA-512 implementation instead of compiling the x86 AVX2 backend. The package version used by `pwhash 1.0.0` is `sha2 0.9`, so a direct dependency on that same version enables the feature through Cargo feature unification.
+
+### Changes on `fix/rust-userland-x86-64-baseline-20261130`
+- `AWEUI/installer/Cargo.toml`: explicitly enable `sha2 0.9` with `force-soft`, retaining `pwhash`'s existing password-hashing API while removing its AVX2 backend from the installer binary.
+- `scripts/test-rust-userland-build.sh`: add a regression guard that prevents the portable SHA-2 policy from being removed accidentally.
+- `README.md`: document why the installer uses the portable SHA-2 backend.
+- The existing ISA checker remains strict; no new AVX/AVX2 allowlist was added.
+
+### Validation status
+- Parent exact-head evidence: shell/C regression tests **PASS**; repository boundary **PASS**; Cargo metadata **PASS**; Rust workspace tests **PASS**; userland baseline scan **FAIL** on the SHA-512 AVX2 implementation described above.
+- The image/boot workflow #46356102773 was still building the image at the last status check; no BIOS, UEFI, or AYUI boot result is claimed from it.
+- The new feature-unification change requires fresh exact-head Cargo build and ISA-scan results. This run does not claim that the installer build or boot is fixed until those checks pass.
+- No files under `/linux` were changed; no branch was deleted, no commit was rewritten, no force-push was used, and no pull request was merged.
+
+### Next priorities
+1. Require fresh PR #75 Userland Validation to pass `make userland` and the strict ISA scan for all 12 binaries.
+2. Require the exact-head image workflow to complete image construction and run BIOS and UEFI independently.
+3. If a boot-time `#UD` remains, map its RIP to the exact ELF and symbol; do not relax the ISA checker based only on the presence of runtime-dispatched code.
+4. Once BIOS/UEFI reach the AYUI first-frame marker, return to the network-platform and package-signing backlog.

@@ -27,4 +27,9 @@ if ! grep -Eq '^[[:space:]]*@?[[:space:]]*bash[[:space:]]+\./scripts/run-qemu-te
     exit 1
 fi
 
+if ! grep -Fq 'qemu-system-x86_64 -machine q35 -cpu qemu64' "$SCRIPT_DIR/run-qemu-tests.sh"; then
+    echo "ERROR: BIOS and UEFI boot tests must pin the x86-64 baseline qemu64 CPU model." >&2
+    exit 1
+fi
+
 echo "PASS: test-qemu invokes the mode-100644 QEMU runner through Bash."

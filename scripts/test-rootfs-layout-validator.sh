@@ -4,6 +4,7 @@ set -euo pipefail
 command -v cc >/dev/null 2>&1 || { echo "ERROR: cc is required for the rootfs validator test." >&2; exit 2; }
 command -v readelf >/dev/null 2>&1 || { echo "ERROR: readelf is required for the rootfs validator test." >&2; exit 2; }
 command -v readlink >/dev/null 2>&1 || { echo "ERROR: readlink is required for the rootfs validator test." >&2; exit 2; }
+command -v objdump >/dev/null 2>&1 || { echo "ERROR: objdump is required for the rootfs validator test." >&2; exit 2; }
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -61,6 +62,24 @@ if make --no-print-directory -s -C "$REPO_ROOT" validate-rootfs BUILD_DIR="$BUIL
 fi
 grep -Fq 'ELF interpreter is missing or not executable' "$TEMP_ROOT/non-executable-interpreter.out"
 chmod 0755 "$ROOTFS_DIR$INTERPRETER"
+
+# A rootfs with a dynamic loader but an AVX executable must be rejected.
+cat > "$TEMP_ROOT/aweui-avx.S" <<'ASM'
+.text
+.globl _start
+_start:
+    vmovdqa %xmm0, %xmm1
+    ret
+ASM
+cc -nostdlib -no-pie -mavx -Wl,-e,_start "$TEMP_ROOT/aweui-avx.S" -o "$ROOTFS_DIR/usr/bin/aweui-avx"
+chmod 0755 "$ROOTFS_DIR/usr/bin/aweui-avx"
+if make --no-print-directory -s -C "$REPO_ROOT" validate-rootfs BUILD_DIR="$BUILD_DIR" >"$TEMP_ROOT/avx.out" 2>&1; then
+    echo "ERROR: rootfs validator accepted an AVX executable." >&2
+    exit 1
+fi
+grep -Fq 'Unsupported non-baseline x86-64 instruction' "$TEMP_ROOT/avx.out"
+rm -f "$ROOTFS_DIR/usr/bin/aweui-avx"
+make --no-print-directory -s -C "$REPO_ROOT" validate-rootfs BUILD_DIR="$BUILD_DIR"
 
 # Missing boot-critical configuration must fail closed.
 rm -f "$ROOTFS_DIR/etc/aweos/config"
