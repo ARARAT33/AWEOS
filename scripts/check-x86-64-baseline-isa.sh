@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Targeted guard for the AVX/BMI extensions that previously faulted under qemu64.
+# Reject AVX and non-fallback post-baseline instructions before they can fault under qemu64.
+# TZCNT/LZCNT are deliberately not rejected: their F3 0F BC/BD encodings decode as
+# BSF/BSR on older CPUs rather than #UD. Their zero-input semantic differences are
+# a separate correctness concern and must not be relied on by an unguarded code path.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -76,7 +79,7 @@ if awk '
         split(instruction, fields, /[[:space:]]+/)
         mnemonic = fields[1]
         if ((mnemonic ~ /^v[a-z][[:alnum:]]*$/ && mnemonic != "verr" && mnemonic != "verw") ||
-            mnemonic ~ /^(andn|bextr|blsi|blsmsk|blsr|lzcnt|mulx|pdep|pext|rorx|sarx|shlx|shrx|tzcnt|popcnt|movbe|crc32|rdrand|rdseed|adcx|adox|aesenc|aesenclast|aesdec|aesdeclast|aesimc|aeskeygenassist|pclmulqdq)$/) {
+            mnemonic ~ /^(andn|bextr|blsi|blsmsk|blsr|mulx|pdep|pext|rorx|sarx|shlx|shrx|popcnt|movbe|crc32|rdrand|rdseed|adcx|adox|aesenc|aesenclast|aesdec|aesdeclast|aesimc|aeskeygenassist|pclmulqdq)$/) {
             # Tagged with ERROR so CI diagnostics steps surface the exact
             # offending instruction as a run-page annotation.
             print "ERROR: Unsupported non-baseline x86-64 instruction near symbol <" (sym ? sym : "?") ">: " $0 > "/dev/stderr"
@@ -86,7 +89,7 @@ if awk '
     }
     END { exit found ? 1 : 0 }
 ' "$disassembly"; then
-    echo "PASS: $binary contains no detected AVX/BMI or listed post-baseline instructions."
+    echo "PASS: $binary contains no detected AVX or non-fallback post-baseline instructions."
 else
     echo "ERROR: $binary is not compatible with the guarded x86-64 baseline." >&2
     exit 1
