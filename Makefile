@@ -12,8 +12,9 @@ BUSYBOX_BIN := $(BUILD_DIR)/busybox
 ROOTFS_DIR := $(BUILD_DIR)/rootfs
 INITRAMFS := $(BUILD_DIR)/aweos-initramfs.cpio.gz
 LIMINE_TOOL ?= $(shell command -v limine 2>/dev/null || true)
-# Keep the compressed x86_64 boot path within the architectural baseline ISA.
+# Keep the compressed x86_64 boot path and every Rust userland binary within the architectural baseline ISA.
 AWEOS_KERNEL_CPU_FLAGS ?= -march=x86-64 -mtune=generic -mno-bmi -mno-bmi2
+AWEOS_RUST_CPU_FLAGS ?= -C target-cpu=x86-64
 
 RUST_BINS := aweui aweui-installer aweui-settings aweui-control-center aweui-file-manager \
              aweui-terminal aweui-system-monitor aweui-diagnostics aweui-text-editor \
@@ -33,11 +34,12 @@ verify-linux verify-linux-readonly:
 
 rust-build:
 	@mkdir -p $(BUILD_DIR)
-	@cargo build --workspace --release
+	@RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }$(AWEOS_RUST_CPU_FLAGS)" cargo build --workspace --release
 	@set -euo pipefail; \
 	for binary in $(RUST_BINS); do \
-		test -x "target/release/$$binary" || { echo "ERROR: missing Rust binary target/release/$$binary" >&2; exit 1; }; \
-		cp "target/release/$$binary" "$(BUILD_DIR)/$$binary"; \
+		test -x "target/release/$binary" || { echo "ERROR: missing Rust binary target/release/$binary" >&2; exit 1; }; \
+		bash ./scripts/check-x86-64-baseline-isa.sh "target/release/$binary" || { echo "ERROR: Rust userland binary violates the x86-64 baseline: $binary" >&2; exit 1; }; \
+		cp "target/release/$binary" "$(BUILD_DIR)/$binary"; \
 	done
 
 userland: rust-build
