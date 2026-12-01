@@ -45,7 +45,8 @@ printf '\x7fELF\x00\x00\x01\x00\x00\x00\x48\x89\xdf\xe8\xaa\xbb\xcc\xc5\xf9\xef\
 printf '\x00\x01\x02\x03\x04' > "$rootfs/bin/busybox"
 
 out="$(bash "$MAPPER" "$serial" "$rootfs")"
-echo "$out"
+# Avoid turning the expected fixture match into a GitHub error annotation.
+printf '%s\n' "$out" | sed 's/^::error:://'
 grep -q "signature=c5 f9 ef c0 48 89 07 e8 (len=8)" <<<"$out" || { echo "FAIL: signature not reported" >&2; exit 1; }
 grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui offset=0x11" <<<"$out" || { echo "FAIL: match not reported" >&2; exit 1; }
 ! grep -q "busybox" <<<"$out" || { echo "FAIL: false positive in unrelated binary" >&2; exit 1; }
