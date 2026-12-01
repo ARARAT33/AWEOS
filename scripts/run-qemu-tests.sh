@@ -29,6 +29,17 @@ annotate_log_tail() {
     done
 }
 
+# Emit the fault evidence itself (user RIP and Code bytes) as annotations so
+# the failing instruction is visible on the run page, not only register dumps.
+annotate_fault_lines() {
+    local logfile="$1" label="$2"
+    [ -f "${logfile}" ] || return 0
+    grep -hE 'RIP: 0033:0x[[:xdigit:]]+|(^|[[:space:]])Code: ' "${logfile}" | tail -n 4 | while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        echo "::error::AWEOS ${label} fault evidence: ${line}"
+    done
+}
+
 test_boot() {
     local mode="$1"
     local logfile="$2"
@@ -52,12 +63,25 @@ test_boot() {
     # a narrowly filtered instruction trace on a second boot so the exact opcode
     # can be mapped without flooding the normal QEMU debug artifact.
     if grep -qE 'RIP: 0033:0x[[:xdigit:]]+' "${logfile}"; then
+        annotate_fault_lines "${logfile}" "${mode}"
+
         local user_trace="${BUILD_DIR}/qemu-${mode_lc}-user-isa-trace.log"
         echo "Detected a userspace exception; capturing a targeted instruction trace."
         if bash "$(dirname "${BASH_SOURCE[0]}")/trace-qemu-user-isa-fault.sh" "${logfile}" "${user_trace}" "$@"; then
             annotate_log_tail "${user_trace}" "${mode} user ISA trace"
         else
             echo "WARNING: targeted userspace instruction trace could not be captured." >&2
+        fi
+
+        # Map the faulting instruction bytes to a concrete rootfs ELF and file
+        # offset, so the faulting RIP is attributed to a real binary.
+        local fault_root="${AWEOS_FAULT_ELF_ROOTS:-${BUILD_DIR}/rootfs}"
+        if [ -d "${fault_root}" ]; then
+            if bash "$(dirname "${BASH_SOURCE[0]}")/map-user-fault-bytes.sh" "${logfile}" "${fault_root}"; then
+                :
+            else
+                echo "WARNING: fault-byte mapping could not identify a rootfs ELF." >&2
+            fi
         fi
     fi
 

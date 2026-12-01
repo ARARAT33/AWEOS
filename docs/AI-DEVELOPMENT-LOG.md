@@ -1006,3 +1006,103 @@
 2. Require the exact-head image workflow to complete image construction and run BIOS and UEFI independently.
 3. If a boot-time `#UD` remains, map its RIP to the exact ELF and symbol; do not relax the ISA checker based only on the presence of runtime-dispatched code.
 4. Once BIOS/UEFI reach the AYUI first-frame marker, return to the network-platform and package-signing backlog.
+
+## 2026-11-30 run 19 â Attribute the userspace #UD to a concrete rootfs ELF
+
+### Starting state and exact-head evidence
+- Continued from PR #75 head `b3b1140806e6bcd667083650eb5fc8b5c1734454`, stacked on PR #74; `master` remains unchanged.
+- Exact-head CI on that head: Userland Validation run #46357438329 **PASS** (shell/C regression suite, repository boundary, Cargo metadata, Rust workspace tests, production `make userland` ISA scan of all 12 binaries, including the portable SHA-2 installer backend).
+- Exact-head image/boot run #46357457050 failed again in the BIOS QEMU boot with a userspace fault. The run-page annotations only exposed kernel register dumps (RBP/RDX, EFER, GDT/IDT/TR); the faulting RIP and `Code:` bytes were not surfaced, and no rootfs ELF was attributed.
+- The existing targeted in_asm trace (PR #67) re-boots QEMU with `int,in_asm` and annotates the trace tail, but its tail is CPU-state noise, so the actual faulting instruction still has no binary attribution.
+
+### Changes on `fix/fault-rip-elf-mapping-20261130`
+- Add `scripts/map-user-fault-bytes.sh`: parse the kernel oops `Code:` line from the serial log, take the marked faulting byte plus a growing 2/4/6/8-byte signature, and byte-search every rootfs file with GNU `grep -aobP`; each match is emitted as a run-page `::error::` annotation with the exact ELF path and file offset. Fails closed when no signature can be extracted or nothing matches.
+- `scripts/run-qemu-tests.sh`: on a detected user-mode RIP, annotate the `RIP:` and `Code:` evidence lines directly, then run the mapper over `build/rootfs` (override with `AWEOS_FAULT_ELF_ROOTS`). No boot assertion or CPU model was weakened.
+- Add `scripts/test-map-user-fault-bytes.sh` regression and wire it into `make test-shell`.
+- No files under `/linux` were changed; no force push, branch deletion, or merge.
+
+### Validation status
+- Local regression for the mapper: signature extraction (`c5 f9 ef c0 48 89 07 e8` from a kernel-style `Code:` line), fail-closed behavior without a `Code:` line, and fail-closed behavior with no matching rootfs binary: **PASS**.
+- The byte-search path requires GNU `grep -P` (busybox-style grep without `-P` is explicitly skipped with a SKIP marker); the full match path therefore runs on the GitHub Actions runners and is exercised by exact-head CI.
+- The mapper itself was executed against fixture binaries in this run's environment for the parts testable without `grep -P`; no full image or QEMU boot was run here (no local build toolchain).
+- Exact-head GitHub Actions for this branch are required before any fix is claimed. This run does not claim that the boot fault is fixed; it claims only that the next failure will name the exact ELF and offset.
+
+### Next priorities
+1. Require exact-head `make test-shell` and image build to pass on this branch.
+2. On the next BIOS/UEFI userspace fault, read the `AWEOS FAULT MAP MATCH` annotation and `objdump` the named ELF at the reported offset to identify the exact function.
+3. Fix the identified unguarded post-baseline code path; do not broaden the ISA allowlist or the `qemu64` model.
+4. Require BIOS and UEFI to reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` before promoting the PR stack out of draft.
+5. After boot is reproducible, resume the network-platform and package-signing backlog (device identity, service discovery, signed AOSIN packages).
+
+
+## 2026-12-01 run 20 - Fix the fault-mapper regression's executable-mode assumption
+
+### Starting state and CI evidence
+- Repository: `ARARAT33/AWEOS`; default branch `master` remains at `d4d300545558d660abb2127d297d3a00ef017dae`.
+- Continued the existing PR stack: PR #76 (`fix/fault-rip-elf-mapping-20261130`) -> PR #75 -> PR #74. PR #76 remains a draft; no branch was deleted and no PR was merged.
+- PR #76 exact-head Userland Validation run #46441002723 failed in `make test-shell`; its full image workflow #46441002721 failed at the same regression step. Both stopped before Cargo metadata/release build or image construction, so BIOS and UEFI were not attempted on that head.
+- The failing output was exact and reproducible from the job log:
+  `scripts/test-map-user-fault-bytes.sh: line 22: .../scripts/map-user-fault-bytes.sh: Permission denied`.
+- The mapper is tracked with Git mode `100644`, while the new test invoked it as an executable. Existing project practice is to invoke non-executable shell scripts explicitly through Bash.
+
+### Changes made
+- `scripts/test-map-user-fault-bytes.sh`: changed every mapper invocation (signature-only, missing-Code negative case, positive rootfs scan, and no-match negative case) to `bash "$MAPPER"`; documented the tracked mode assumption.
+- The production QEMU runner already invokes the mapper through Bash, so no runtime path or boot assertion needed changing.
+- Updated only this test and this development log on the existing PR branch. No files under `/linux` changed.
+
+### Validation status
+- Source inspection confirms the test now uses Bash for all four mapper invocations and preserves the original fixture bytes and expected offset.
+- Exact-head GitHub Actions were triggered by the fix commit `24f5411d32a984dce335bdc5353d50bb208f53e8`; results are pending at log-update time.
+- No local shell test or full build was run in this connector-only execution environment. Therefore the fix is not yet declared passing.
+- Prior parent evidence remains: PR #75 Userland Validation #46357438329 passed, while image/boot run #46357457050 failed during BIOS QEMU boot. PR #76's new mapper was intended to attribute that fault, but its own CI had not yet reached image construction.
+- Separate scheduled workflow issue: Linux sync run #46433790317 failed in `Update ONLY /linux` after `git rm -r -- linux` with `fatal: path 'linux' exists on disk, but not in the index`. The sync workflow made no commit or push; this remains an independent workflow defect to diagnose. The upstream tree was not modified by this run.
+
+### Remaining issues
+1. Confirm PR #76 exact-head `make test-shell` passes after the Bash invocation fix.
+2. Require image construction, then BIOS and UEFI boot checks; do not treat the mapper-test fix as a boot fix.
+3. If the BIOS #UD remains, use the mapper's exact ELF path and offset to inspect the responsible disassembly.
+4. Diagnose the Linux-sync cleanup failure in a separate safe branch; preserve the dedicated `/linux`-only synchronization boundary and never use force-push.
+5. Keep the PR stack draft until exact-head userland, image, BIOS, UEFI, and artifact checks pass.
+
+### Next run priorities
+1. Poll exact-head workflows for commit `24f5411d32a984dce335bdc5353d50bb208f53e8` and inspect the failing job logs if any.
+2. If shell tests pass, continue to the image/boot result and attribute any remaining userspace fault to its ELF and symbol.
+3. Inspect `.github/workflows/aweos-linux-sync.yml` and reproduce the stale/ignored-path condition safely before changing the sync workflow.
+4. Once boot validation is stable, resume the separate AWEOS Network Platform and signed AOSIN package work.
+
+
+### CI follow-up - Correct the fault-map fixture's expected byte offset
+- The new exact-head Userland Validation run #46574826632 passed the previous permission point: the mapper was successfully invoked through Bash and emitted a match for the fixture.
+- The regression then failed because its assertion expected offset `0x13`, while the actual fixture bytes place the marked signature at offset `0x11`. The mapper's reported offset was consistent with the byte sequence; this was an incorrect test expectation, not a mapper or runtime failure.
+- Corrected the expected offset to `0x11` in `scripts/test-map-user-fault-bytes.sh`.
+- The mapper intentionally emits a GitHub error annotation when it finds a fault signature in a production fault log. The positive test now strips only the annotation prefix when printing its expected fixture result, preventing a successful regression from displaying a false error annotation; assertions still inspect the unmodified mapper output.
+- Follow-up commits: `91127661915ee93bcb316de082c0668eb75c1e8a` (correct byte offset) and `fc93b4288452f3bb4e075646a490a11ebecb19f4` (suppress false test annotation).
+- Fresh exact-head workflows for `fc93b4288452f3bb4e075646a490a11ebecb19f4` are required; no passing result is claimed yet. The earlier image workflow #46574826693 had not completed at the time of this follow-up; its shell regression shares the same corrected test and must be re-run on the new head.
+
+
+### Linux-sync follow-up - Reuse the existing guarded fix instead of duplicating it
+- Inspection of the open PR inventory found PR #59, `fix/linux-sync-worktree-cleanup-20261118`, already addresses the exact `git rm` / ignored-leftover / `git read-tree` failure.
+- PR #59 adds `scripts/replace-linux-worktree.sh`, requires the explicit `AWEOS_ALLOW_LINUX_REPLACEMENT=1` opt-in, rejects dirty worktrees, cleans only ignored leftovers under `/linux`, verifies the staged subtree against the upstream root tree, and adds isolated regressions for ignored leftovers, outside-path preservation, opt-in refusal, and dirty-worktree refusal.
+- PR #59 exact-head Userland Validation run #44237948323 passed; its image/boot run #44237948236 failed separately. It remains open and draft, based on current `master`.
+- The latest master Linux-sync run #46433790317 reproduced the same failure, but no duplicate helper or new Linux-sync branch was created in this run. The next action should be to review/revalidate the existing PR #59 and its image/boot blocker, then integrate through the normal PR process.
+
+
+### Exact source validation update - Userland passes after the fixture correction
+- Userland push workflow [#46575020213](https://github.com/ARARAT33/AWEOS/actions/runs/46575020213) on source commit `fc93b4288452f3bb4e075646a490a11ebecb19f4` completed with conclusion **success**.
+- The actual completed steps all passed: shell/C regression suite (including the fault-mapper test), `/linux` repository-boundary verification, Cargo metadata, all Rust workspace tests, the x86-64-baseline release build for all 12 userland binaries, and expected-binary checks.
+- The exact-head PR Userland Validation run [#46575066361](https://github.com/ARARAT33/AWEOS/actions/runs/46575066361) had also passed shell/C tests, repository-boundary verification, Cargo metadata and Rust workspace tests, and was still building the release userland binaries at the last poll.
+- Full image/boot runs [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) (push) and [#46575066386](https://github.com/ARARAT33/AWEOS/actions/runs/46575066386) (PR) were still in progress. The push run had passed setup, dependency installation, Limine host utility build and the pre-build `/linux` integrity check, then entered Rust workspace tests. No ISO, BIOS, UEFI or AYUI first-frame success is claimed.
+
+
+### PR-check confirmation
+- Exact-head PR Userland Validation [#46575066361](https://github.com/ARARAT33/AWEOS/actions/runs/46575066361) completed with conclusion **success**. All ten substantive steps passed, including the corrected mapper regression and all 12 release userland binaries.
+- The branch received documentation-only log updates afterward; no source file changed after the tested source commit `fc93b4288452f3bb4e075646a490a11ebecb19f4`.
+- A fresh PR Userland Validation [#46575485167](https://github.com/ARARAT33/AWEOS/actions/runs/46575485167) and image/boot run [#46575485142](https://github.com/ARARAT33/AWEOS/actions/runs/46575485142) were queued for the latest documentation head and had not completed at the last poll.
+- The image run [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) had passed setup, Limine build, `/linux` preflight, Rust tests, and shell/rootfs regressions; `Build AWEOS images` was still running. BIOS/UEFI had not started.
+
+
+### Latest-head poll before handoff
+- Current PR #76 head: `1786cf2e2bc0b3b2c0728fb5654c71987c120f06`; PR remains open, draft, unmerged, and mergeable, based on PR #75.
+- Latest PR checks on this documentation-only head: Userland run [#46575648506](https://github.com/ARARAT33/AWEOS/actions/runs/46575648506) had passed shell/C regressions, repository-boundary verification and Cargo metadata; Rust workspace tests were running. Image/boot run [#46575648458](https://github.com/ARARAT33/AWEOS/actions/runs/46575648458) was still in runner setup.
+- Earlier source-identical image run [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) had passed Rust workspace tests and all shell/rootfs regressions, and remained in `Build AWEOS images`. It had not yet reached ISO validation or BIOS/UEFI boot at the last poll.
+- No merge, force-push, branch deletion, or modification of `/linux` was performed.
