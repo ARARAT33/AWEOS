@@ -1092,3 +1092,10 @@
 - The actual completed steps all passed: shell/C regression suite (including the fault-mapper test), `/linux` repository-boundary verification, Cargo metadata, all Rust workspace tests, the x86-64-baseline release build for all 12 userland binaries, and expected-binary checks.
 - The exact-head PR Userland Validation run [#46575066361](https://github.com/ARARAT33/AWEOS/actions/runs/46575066361) had also passed shell/C tests, repository-boundary verification, Cargo metadata and Rust workspace tests, and was still building the release userland binaries at the last poll.
 - Full image/boot runs [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) (push) and [#46575066386](https://github.com/ARARAT33/AWEOS/actions/runs/46575066386) (PR) were still in progress. The push run had passed setup, dependency installation, Limine host utility build and the pre-build `/linux` integrity check, then entered Rust workspace tests. No ISO, BIOS, UEFI or AYUI first-frame success is claimed.
+
+
+### PR-check confirmation
+- Exact-head PR Userland Validation [#46575066361](https://github.com/ARARAT33/AWEOS/actions/runs/46575066361) completed with conclusion **success**. All ten substantive steps passed, including the corrected mapper regression and all 12 release userland binaries.
+- The branch received documentation-only log updates afterward; no source file changed after the tested source commit `fc93b4288452f3bb4e075646a490a11ebecb19f4`.
+- A fresh PR Userland Validation [#46575485167](https://github.com/ARARAT33/AWEOS/actions/runs/46575485167) and image/boot run [#46575485142](https://github.com/ARARAT33/AWEOS/actions/runs/46575485142) were queued for the latest documentation head and had not completed at the last poll.
+- The image run [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) had passed setup, Limine build, `/linux` preflight, Rust tests, and shell/rootfs regressions; `Build AWEOS images` was still running. BIOS/UEFI had not started.
