@@ -1078,3 +1078,10 @@
 - The mapper intentionally emits a GitHub error annotation when it finds a fault signature in a production fault log. The positive test now strips only the annotation prefix when printing its expected fixture result, preventing a successful regression from displaying a false error annotation; assertions still inspect the unmodified mapper output.
 - Follow-up commits: `91127661915ee93bcb316de082c0668eb75c1e8a` (correct byte offset) and `fc93b4288452f3bb4e075646a490a11ebecb19f4` (suppress false test annotation).
 - Fresh exact-head workflows for `fc93b4288452f3bb4e075646a490a11ebecb19f4` are required; no passing result is claimed yet. The earlier image workflow #46574826693 had not completed at the time of this follow-up; its shell regression shares the same corrected test and must be re-run on the new head.
+
+
+### Linux-sync follow-up - Reuse the existing guarded fix instead of duplicating it
+- Inspection of the open PR inventory found PR #59, `fix/linux-sync-worktree-cleanup-20261118`, already addresses the exact `git rm` / ignored-leftover / `git read-tree` failure.
+- PR #59 adds `scripts/replace-linux-worktree.sh`, requires the explicit `AWEOS_ALLOW_LINUX_REPLACEMENT=1` opt-in, rejects dirty worktrees, cleans only ignored leftovers under `/linux`, verifies the staged subtree against the upstream root tree, and adds isolated regressions for ignored leftovers, outside-path preservation, opt-in refusal, and dirty-worktree refusal.
+- PR #59 exact-head Userland Validation run #44237948323 passed; its image/boot run #44237948236 failed separately. It remains open and draft, based on current `master`.
+- The latest master Linux-sync run #46433790317 reproduced the same failure, but no duplicate helper or new Linux-sync branch was created in this run. The next action should be to review/revalidate the existing PR #59 and its image/boot blocker, then integrate through the normal PR process.
