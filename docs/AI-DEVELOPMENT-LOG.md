@@ -1069,3 +1069,12 @@
 2. If shell tests pass, continue to the image/boot result and attribute any remaining userspace fault to its ELF and symbol.
 3. Inspect `.github/workflows/aweos-linux-sync.yml` and reproduce the stale/ignored-path condition safely before changing the sync workflow.
 4. Once boot validation is stable, resume the separate AWEOS Network Platform and signed AOSIN package work.
+
+
+### CI follow-up - Correct the fault-map fixture's expected byte offset
+- The new exact-head Userland Validation run #46574826632 passed the previous permission point: the mapper was successfully invoked through Bash and emitted a match for the fixture.
+- The regression then failed because its assertion expected offset `0x13`, while the actual fixture bytes place the marked signature at offset `0x11`. The mapper's reported offset was consistent with the byte sequence; this was an incorrect test expectation, not a mapper or runtime failure.
+- Corrected the expected offset to `0x11` in `scripts/test-map-user-fault-bytes.sh`.
+- The mapper intentionally emits a GitHub error annotation when it finds a fault signature in a production fault log. The positive test now strips only the annotation prefix when printing its expected fixture result, preventing a successful regression from displaying a false error annotation; assertions still inspect the unmodified mapper output.
+- Follow-up commits: `91127661915ee93bcb316de082c0668eb75c1e8a` (correct byte offset) and `fc93b4288452f3bb4e075646a490a11ebecb19f4` (suppress false test annotation).
+- Fresh exact-head workflows for `fc93b4288452f3bb4e075646a490a11ebecb19f4` are required; no passing result is claimed yet. The earlier image workflow #46574826693 had not completed at the time of this follow-up; its shell regression shares the same corrected test and must be re-run on the new head.
