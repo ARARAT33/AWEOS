@@ -113,6 +113,7 @@ test-shell:
 	@bash ./scripts/test-musl-baseline-archives.sh
 	@bash ./scripts/test-busybox-tc-disabled.sh
 	@bash ./scripts/test-map-user-fault-bytes.sh
+	@bash ./scripts/test-awepkg-safety.sh
 	@bash ./scripts/test-qemu-user-isa-trace.sh
 
 test-qemu: iso

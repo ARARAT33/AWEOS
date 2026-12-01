@@ -1106,3 +1106,34 @@
 - Latest PR checks on this documentation-only head: Userland run [#46575648506](https://github.com/ARARAT33/AWEOS/actions/runs/46575648506) had passed shell/C regressions, repository-boundary verification and Cargo metadata; Rust workspace tests were running. Image/boot run [#46575648458](https://github.com/ARARAT33/AWEOS/actions/runs/46575648458) was still in runner setup.
 - Earlier source-identical image run [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) had passed Rust workspace tests and all shell/rootfs regressions, and remained in `Build AWEOS images`. It had not yet reached ISO validation or BIOS/UEFI boot at the last poll.
 - No merge, force-push, branch deletion, or modification of `/linux` was performed.
+
+
+## 2026-12-01 run — Fail-closed awepkg install/remove path hardening
+
+### Work state continued from
+- PR #76 head `4a6f2e590224bc8792fcd514c880c48d3d91fbe1` (stacked on PR #75, based on PR #74). Its exact-head Userland Validation run #46575066361 completed successfully; the full image/boot runs #46575020063 and #46575066386 had not reported BIOS/UEFI results at the last observed state. This run does not duplicate that work and does not touch the boot path.
+
+### Selected issue
+- Recorded critical issue: the legacy `awepkg` install path extracts an unsigned tar archive and copies payload files into `/` with `cp -rf ... || true`, and `remove` deletes any recorded path against `/` with no validation. This is the unsafe unsigned-install blocker from the 2026-11-14 audit.
+
+### Changes on `fix/awepkg-safe-paths-20261201` (stacked on PR #76 head)
+- `scripts/awepkg.sh` (v1.1.0):
+  - Unsigned installs are refused by default; `AWEOS_PKG_ALLOW_UNSIGNED=1` is required as an explicit override until a real signed package format exists. No signature verification is claimed.
+  - Package names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; traversal or shell metacharacter names are rejected.
+  - Every tar member is listed and validated BEFORE extraction; any absolute path, `..` component, or forbidden target (`boot/*`, `dev/*`, `proc/*`, `sys/*`, `var/lib/awepkg/*`, `etc/awepkg/*`, `etc/passwd`, `etc/shadow`, `etc/group`, `etc/gshadow`, `etc/sudoers*`) fails the install.
+  - Payload files are copied individually to validated destinations; any copy failure aborts the install and leaves the package database unchanged (fail-closed; the `|| true` error suppression is removed). The file list records normalized relative paths.
+  - `remove` validates the package name and every recorded path; absolute, `..`, or forbidden recorded paths abort removal without deleting metadata. Deletion always joins the recorded relative path to the target root; no arbitrary path is evaluated against `/`.
+  - Test hooks with production defaults: `AWEOS_PKG_DB_DIR`, `AWEOS_PKG_TARGET_ROOT`, `AWEOS_PKG_TAR`.
+- `scripts/test-awepkg-safety.sh` (new): seven fixture-based regressions exercising the real script — unsigned refusal, valid explicit-override install, traversal package name rejection, traversal archive member rejection before extraction, forbidden/absolute/`..` recorded-path removal refusals, and clean removal.
+- `Makefile`: the new regression is included in `make test-shell`.
+- No files under `/linux` were changed; no installer, boot, kernel, or AYUI behavior was changed.
+
+### Test results (this environment)
+- `bash scripts/test-awepkg-safety.sh` executed locally with an isolated database/target root and a stub tar (this sandbox has no real tar): all seven cases **PASS**. `list`, `info`, `remove`, and invalid-name removal were also exercised manually and behaved as specified.
+- The full real-tar run, `make test-shell` in CI, and the image/boot matrix are pending GitHub Actions on the new branch. No CI pass is claimed for this head.
+
+### Next run priorities
+1. Inspect this branch's Userland Validation and image/boot workflow results; if `test-awepkg-safety.sh` fails under GNU tar, fix the test, not the safety checks.
+2. Continue the boot-fault diagnosis on PR #76 once its image runs report (use the new RIP/Code-to-ELF mapping output).
+3. Keep PR #76 and this PR draft until the full BIOS/UEFI boot matrix passes.
+4. After boot is reproducible, proceed to AYUI IPC authorization hardening and a real signed package format (this change only gates, and does not replace, the unsigned path).
