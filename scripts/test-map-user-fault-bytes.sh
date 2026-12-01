@@ -5,8 +5,8 @@
 # The mapper is tracked as mode 100644, so always invoke it through Bash.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
-MAPPER="\${SCRIPT_DIR}/map-user-fault-bytes.sh"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MAPPER="${SCRIPT_DIR}/map-user-fault-bytes.sh"
 tmp="$(pwd)/.map-fault-test-tmp"
 rm -rf "$tmp"
 mkdir -p "$tmp"
@@ -21,7 +21,7 @@ EOF
 
 sig="$(bash "$MAPPER" --print-signature "$serial" "$tmp")"
 [ "$sig" = "signature=c5 f9 ef c0 48 89 07 e8" ] || {
-    echo "FAIL: wrong signature extraction: \${sig}" >&2
+    echo "FAIL: wrong signature extraction: ${sig}" >&2
     exit 1
 }
 
@@ -47,7 +47,7 @@ printf '\x00\x01\x02\x03\x04' > "$rootfs/bin/busybox"
 out="$(bash "$MAPPER" "$serial" "$rootfs")"
 echo "$out"
 grep -q "signature=c5 f9 ef c0 48 89 07 e8 (len=8)" <<<"$out" || { echo "FAIL: signature not reported" >&2; exit 1; }
-grep -q "FAULT MAP MATCH: \${rootfs}/usr/bin/aweui offset=0x13" <<<"$out" || { echo "FAIL: match not reported" >&2; exit 1; }
+grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui offset=0x13" <<<"$out" || { echo "FAIL: match not reported" >&2; exit 1; }
 ! grep -q "busybox" <<<"$out" || { echo "FAIL: false positive in unrelated binary" >&2; exit 1; }
 
 # Negative: no binary contains the signature; mapper must fail closed.
