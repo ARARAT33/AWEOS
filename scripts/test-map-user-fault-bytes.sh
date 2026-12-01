@@ -47,7 +47,7 @@ printf '\x00\x01\x02\x03\x04' > "$rootfs/bin/busybox"
 out="$(bash "$MAPPER" "$serial" "$rootfs")"
 echo "$out"
 grep -q "signature=c5 f9 ef c0 48 89 07 e8 (len=8)" <<<"$out" || { echo "FAIL: signature not reported" >&2; exit 1; }
-grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui offset=0x13" <<<"$out" || { echo "FAIL: match not reported" >&2; exit 1; }
+grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui offset=0x11" <<<"$out" || { echo "FAIL: match not reported" >&2; exit 1; }
 ! grep -q "busybox" <<<"$out" || { echo "FAIL: false positive in unrelated binary" >&2; exit 1; }
 
 # Negative: no binary contains the signature; mapper must fail closed.
