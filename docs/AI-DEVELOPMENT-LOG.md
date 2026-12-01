@@ -1085,3 +1085,10 @@
 - PR #59 adds `scripts/replace-linux-worktree.sh`, requires the explicit `AWEOS_ALLOW_LINUX_REPLACEMENT=1` opt-in, rejects dirty worktrees, cleans only ignored leftovers under `/linux`, verifies the staged subtree against the upstream root tree, and adds isolated regressions for ignored leftovers, outside-path preservation, opt-in refusal, and dirty-worktree refusal.
 - PR #59 exact-head Userland Validation run #44237948323 passed; its image/boot run #44237948236 failed separately. It remains open and draft, based on current `master`.
 - The latest master Linux-sync run #46433790317 reproduced the same failure, but no duplicate helper or new Linux-sync branch was created in this run. The next action should be to review/revalidate the existing PR #59 and its image/boot blocker, then integrate through the normal PR process.
+
+
+### Exact source validation update - Userland passes after the fixture correction
+- Userland push workflow [#46575020213](https://github.com/ARARAT33/AWEOS/actions/runs/46575020213) on source commit `fc93b4288452f3bb4e075646a490a11ebecb19f4` completed with conclusion **success**.
+- The actual completed steps all passed: shell/C regression suite (including the fault-mapper test), `/linux` repository-boundary verification, Cargo metadata, all Rust workspace tests, the x86-64-baseline release build for all 12 userland binaries, and expected-binary checks.
+- The exact-head PR Userland Validation run [#46575066361](https://github.com/ARARAT33/AWEOS/actions/runs/46575066361) had also passed shell/C tests, repository-boundary verification, Cargo metadata and Rust workspace tests, and was still building the release userland binaries at the last poll.
+- Full image/boot runs [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) (push) and [#46575066386](https://github.com/ARARAT33/AWEOS/actions/runs/46575066386) (PR) were still in progress. The push run had passed setup, dependency installation, Limine host utility build and the pre-build `/linux` integrity check, then entered Rust workspace tests. No ISO, BIOS, UEFI or AYUI first-frame success is claimed.
