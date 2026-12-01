@@ -1033,3 +1033,39 @@
 3. Fix the identified unguarded post-baseline code path; do not broaden the ISA allowlist or the `qemu64` model.
 4. Require BIOS and UEFI to reach `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` before promoting the PR stack out of draft.
 5. After boot is reproducible, resume the network-platform and package-signing backlog (device identity, service discovery, signed AOSIN packages).
+
+
+## 2026-12-01 run 20 - Fix the fault-mapper regression's executable-mode assumption
+
+### Starting state and CI evidence
+- Repository: `ARARAT33/AWEOS`; default branch `master` remains at `d4d300545558d660abb2127d297d3a00ef017dae`.
+- Continued the existing PR stack: PR #76 (`fix/fault-rip-elf-mapping-20261130`) -> PR #75 -> PR #74. PR #76 remains a draft; no branch was deleted and no PR was merged.
+- PR #76 exact-head Userland Validation run #46441002723 failed in `make test-shell`; its full image workflow #46441002721 failed at the same regression step. Both stopped before Cargo metadata/release build or image construction, so BIOS and UEFI were not attempted on that head.
+- The failing output was exact and reproducible from the job log:
+  `scripts/test-map-user-fault-bytes.sh: line 22: .../scripts/map-user-fault-bytes.sh: Permission denied`.
+- The mapper is tracked with Git mode `100644`, while the new test invoked it as an executable. Existing project practice is to invoke non-executable shell scripts explicitly through Bash.
+
+### Changes made
+- `scripts/test-map-user-fault-bytes.sh`: changed every mapper invocation (signature-only, missing-Code negative case, positive rootfs scan, and no-match negative case) to `bash "$MAPPER"`; documented the tracked mode assumption.
+- The production QEMU runner already invokes the mapper through Bash, so no runtime path or boot assertion needed changing.
+- Updated only this test and this development log on the existing PR branch. No files under `/linux` changed.
+
+### Validation status
+- Source inspection confirms the test now uses Bash for all four mapper invocations and preserves the original fixture bytes and expected offset.
+- Exact-head GitHub Actions were triggered by the fix commit `24f5411d32a984dce335bdc5353d50bb208f53e8`; results are pending at log-update time.
+- No local shell test or full build was run in this connector-only execution environment. Therefore the fix is not yet declared passing.
+- Prior parent evidence remains: PR #75 Userland Validation #46357438329 passed, while image/boot run #46357457050 failed during BIOS QEMU boot. PR #76's new mapper was intended to attribute that fault, but its own CI had not yet reached image construction.
+- Separate scheduled workflow issue: Linux sync run #46433790317 failed in `Update ONLY /linux` after `git rm -r -- linux` with `fatal: path 'linux' exists on disk, but not in the index`. The sync workflow made no commit or push; this remains an independent workflow defect to diagnose. The upstream tree was not modified by this run.
+
+### Remaining issues
+1. Confirm PR #76 exact-head `make test-shell` passes after the Bash invocation fix.
+2. Require image construction, then BIOS and UEFI boot checks; do not treat the mapper-test fix as a boot fix.
+3. If the BIOS #UD remains, use the mapper's exact ELF path and offset to inspect the responsible disassembly.
+4. Diagnose the Linux-sync cleanup failure in a separate safe branch; preserve the dedicated `/linux`-only synchronization boundary and never use force-push.
+5. Keep the PR stack draft until exact-head userland, image, BIOS, UEFI, and artifact checks pass.
+
+### Next run priorities
+1. Poll exact-head workflows for commit `24f5411d32a984dce335bdc5353d50bb208f53e8` and inspect the failing job logs if any.
+2. If shell tests pass, continue to the image/boot result and attribute any remaining userspace fault to its ELF and symbol.
+3. Inspect `.github/workflows/aweos-linux-sync.yml` and reproduce the stale/ignored-path condition safely before changing the sync workflow.
+4. Once boot validation is stable, resume the separate AWEOS Network Platform and signed AOSIN package work.
