@@ -18,6 +18,7 @@
 #   AWEOS_PKG_DB_DIR      database directory (default /var/lib/awepkg)
 #   AWEOS_PKG_TARGET_ROOT payload target root (default /)
 #   AWEOS_PKG_TAR         tar implementation (default tar)
+#   AWEOS_PKG_TMPDIR      private extraction base (default /tmp)
 #   AWEOS_PKG_ALLOW_UNSIGNED  must be 1 to permit unsigned installs
 
 TAR="${AWEOS_PKG_TAR:-tar}"
@@ -41,6 +42,7 @@ is_valid_pkg_name() {
 is_valid_payload_path() {
     case "$1" in
         ""|"."|/*|*..*|*./*|*/.|*/..*|*//*) return 1 ;;
+        *[!A-Za-z0-9._/-]*) return 1 ;;
     esac
     case "$1" in
         ..*) return 1 ;;
@@ -197,6 +199,34 @@ case "$CMD" in
         SPECIAL_ENTRY=$(find "$TMP_DIR" ! -type d ! -type f -print 2>/dev/null | sed -n '1p')
         if [ -n "$SPECIAL_ENTRY" ]; then
             echo "Error: package contains a symlink or special file; refused." >&2
+            rm -rf "$TMP_DIR"
+            exit 1
+        fi
+
+        # BusyBox tar can create a hard link to an existing filesystem path
+        # (for example /etc/passwd) even when that target is not an archive
+        # member. Hard links are not part of the AWEOS package format; reject
+        # every extracted regular file whose link count is not exactly one.
+        if ! find "$TMP_DIR" -type f > "$TMP_DIR/files"; then
+            echo "Error: could not enumerate extracted package files." >&2
+            rm -rf "$TMP_DIR"
+            exit 1
+        fi
+        HARDLINK_ENTRY=""
+        while IFS= read -r extracted_file; do
+            [ -n "$extracted_file" ] || continue
+            link_count=$(stat -c '%h' "$extracted_file" 2>/dev/null) || {
+                echo "Error: could not verify extracted file link count." >&2
+                rm -rf "$TMP_DIR"
+                exit 1
+            }
+            if [ "$link_count" != "1" ]; then
+                HARDLINK_ENTRY="$extracted_file"
+                break
+            fi
+        done < "$TMP_DIR/files"
+        if [ -n "$HARDLINK_ENTRY" ]; then
+            echo "Error: package contains an unsupported hard link; refused." >&2
             rm -rf "$TMP_DIR"
             exit 1
         fi
