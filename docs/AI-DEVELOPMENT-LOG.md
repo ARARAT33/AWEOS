@@ -1106,3 +1106,82 @@
 - Latest PR checks on this documentation-only head: Userland run [#46575648506](https://github.com/ARARAT33/AWEOS/actions/runs/46575648506) had passed shell/C regressions, repository-boundary verification and Cargo metadata; Rust workspace tests were running. Image/boot run [#46575648458](https://github.com/ARARAT33/AWEOS/actions/runs/46575648458) was still in runner setup.
 - Earlier source-identical image run [#46575020063](https://github.com/ARARAT33/AWEOS/actions/runs/46575020063) had passed Rust workspace tests and all shell/rootfs regressions, and remained in `Build AWEOS images`. It had not yet reached ISO validation or BIOS/UEFI boot at the last poll.
 - No merge, force-push, branch deletion, or modification of `/linux` was performed.
+
+
+## 2026-12-01 run — Fail-closed awepkg install/remove path hardening
+
+### Work state continued from
+- PR #76 head `4a6f2e590224bc8792fcd514c880c48d3d91fbe1` (stacked on PR #75, based on PR #74). Its exact-head Userland Validation run #46575066361 completed successfully; the full image/boot runs #46575020063 and #46575066386 had not reported BIOS/UEFI results at the last observed state. This run does not duplicate that work and does not touch the boot path.
+
+### Selected issue
+- Recorded critical issue: the legacy `awepkg` install path extracts an unsigned tar archive and copies payload files into `/` with `cp -rf ... || true`, and `remove` deletes any recorded path against `/` with no validation. This is the unsafe unsigned-install blocker from the 2026-11-14 audit.
+
+### Changes on `fix/awepkg-safe-paths-20261201` (stacked on PR #76 head)
+- `scripts/awepkg.sh` (v1.1.0):
+  - Unsigned installs are refused by default; `AWEOS_PKG_ALLOW_UNSIGNED=1` is required as an explicit override until a real signed package format exists. No signature verification is claimed.
+  - Package names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; traversal or shell metacharacter names are rejected.
+  - Every tar member is listed and validated BEFORE extraction; any absolute path, `..` component, or forbidden target (`boot/*`, `dev/*`, `proc/*`, `sys/*`, `var/lib/awepkg/*`, `etc/awepkg/*`, `etc/passwd`, `etc/shadow`, `etc/group`, `etc/gshadow`, `etc/sudoers*`) fails the install.
+  - Payload files are copied individually to validated destinations; any copy failure aborts the install and leaves the package database unchanged (fail-closed; the `|| true` error suppression is removed). The file list records normalized relative paths.
+  - `remove` validates the package name and every recorded path; absolute, `..`, or forbidden recorded paths abort removal without deleting metadata. Deletion always joins the recorded relative path to the target root; no arbitrary path is evaluated against `/`.
+  - Test hooks with production defaults: `AWEOS_PKG_DB_DIR`, `AWEOS_PKG_TARGET_ROOT`, `AWEOS_PKG_TAR`.
+- `scripts/test-awepkg-safety.sh` (new): seven fixture-based regressions exercising the real script — unsigned refusal, valid explicit-override install, traversal package name rejection, traversal archive member rejection before extraction, forbidden/absolute/`..` recorded-path removal refusals, and clean removal.
+- `Makefile`: the new regression is included in `make test-shell`.
+- No files under `/linux` were changed; no installer, boot, kernel, or AYUI behavior was changed.
+
+### Test results (this environment)
+- `bash scripts/test-awepkg-safety.sh` executed locally with an isolated database/target root and a stub tar (this sandbox has no real tar): all seven cases **PASS**. `list`, `info`, `remove`, and invalid-name removal were also exercised manually and behaved as specified.
+- The full real-tar run, `make test-shell` in CI, and the image/boot matrix are pending GitHub Actions on the new branch. No CI pass is claimed for this head.
+
+### Next run priorities
+1. Inspect this branch's Userland Validation and image/boot workflow results; if `test-awepkg-safety.sh` fails under GNU tar, fix the test, not the safety checks.
+2. Continue the boot-fault diagnosis on PR #76 once its image runs report (use the new RIP/Code-to-ELF mapping output).
+3. Keep PR #76 and this PR draft until the full BIOS/UEFI boot matrix passes.
+4. After boot is reproducible, proceed to AYUI IPC authorization hardening and a real signed package format (this change only gates, and does not replace, the unsigned path).
+
+
+## 2026-12-02 run — Correct archive fixtures and close package extraction edge cases
+
+### Repository and CI state inspected
+- Continued from PR #77 branch `fix/awepkg-safe-paths-20261201`, head `43b240c375efccfef4956eb3768ff2c0c986bc75`, stacked on PR #76; no branch was rebased, force-pushed, merged, or deleted.
+- PR #77 Userland Validation run [#46664291454](https://github.com/ARARAT33/AWEOS/actions/runs/46664291454) and x86_64 build/boot run [#46664291295](https://github.com/ARARAT33/AWEOS/actions/runs/46664291295) both stopped in `make test-shell` at `scripts/test-awepkg-safety.sh`. The exact failure was `FAIL: archive with traversal member was installed`; image creation and BIOS/UEFI boot were not reached.
+- The failed fixture created `$stage/outside/escaped.sh` but attempted to archive `../outside/escaped.sh` from `$stage`. That member did not exist, so tar failed and the fixture silently fell back to an ordinary safe archive. This was a test-fixture defect, not evidence that the tested install path accepted a real traversal member.
+- The package scanner also skipped every tar member ending in `/`, which meant directory entries were not subjected to the path policy. In addition, an archive could provide `root/` as a symlink; following it while enumerating payload files could redirect package reads outside the extraction directory.
+- The scheduled upstream-sync run [#46749635183](https://github.com/ARARAT33/AWEOS/actions/runs/46749635183) failed after removing tracked `linux/`: `git read-tree --prefix=linux/ -u linux-upstream/master` reported `fatal: path 'linux' exists on disk, but not in the index`. This is the same ignored-worktree-leftover defect already addressed by open PR [#59](https://github.com/ARARAT33/AWEOS/pull/59); no duplicate fix branch was created and no upstream kernel update was pushed. PR #59's Userland Validation run [#44237948323](https://github.com/ARARAT33/AWEOS/actions/runs/44237948323) passed both Linux-sync shell regressions; its full image run [#44237948236](https://github.com/ARARAT33/AWEOS/actions/runs/44237948236) still failed at the BIOS/UEFI boot-test step.
+
+### Changes made on `fix/awepkg-safe-paths-20261201`
+- `scripts/awepkg.sh`:
+  - Replaced the predictable PID-based extraction directory with a unique private `mktemp -d` directory; failure to create or secure it aborts installation.
+  - Validates directory entries after removing only their final trailing slash; it no longer skips directory names.
+  - Restricts archive members to the existing package layout: only `manifest.meta`, `root`, and paths beneath `root/` are accepted. This also rejects unexpected members after GNU tar or BusyBox tar has normalized leading traversal components in its listing.
+  - Rejects symlinks and special files immediately after extraction and before reading the manifest or traversing `root/`. A symlinked package root can no longer redirect payload enumeration outside the private extraction directory.
+- `scripts/test-awepkg-safety.sh`:
+  - Corrected the outside-member fixture so the referenced file really exists; removed the fallback that silently produced a harmless archive.
+  - Added a directory-entry traversal regression and a symlinked-`root/` regression.
+  - Uses an isolated temporary extraction base and verifies rejected members are not extracted or installed.
+- No files under `/linux` were modified. Unsigned package installation remains disabled by default; the explicit test override is not a signature-verification feature.
+
+### Validation status
+- Confirmed with GNU tar and BusyBox tar 1.37 that both normalize leading `../` components when listing/extracting by default. The allowlisted package layout is therefore required in addition to lexical path validation; the implementation does not rely on GNU-only `-P` options that are unavailable in BusyBox tar.
+- Userland Validation run [#46810185044](https://github.com/ARARAT33/AWEOS/actions/runs/46810185044) on code/test head `bb8a45e30281d2b567fba02922beb9bb4e46c172` completed successfully: shell/C transaction safety (including traversal-directory, symlink-root, and hardlink cases), repository-boundary verification, Cargo metadata, Rust workspace tests, x86-64 Rust userland build, and expected-binary verification all passed.
+- A second Userland Validation run [#46810195328](https://github.com/ARARAT33/AWEOS/actions/runs/46810195328) on docs-only head `99afbcfba6a8a3c6082ddaee5873fc1a1d6a935d` had passed shell/C tests, boundary, metadata, and Rust workspace tests; its binary build was still running at the last poll.
+- The x86_64 image/boot run [#46810185042](https://github.com/ARARAT33/AWEOS/actions/runs/46810185042) on the code/test head has passed dependency installation, Limine host-tool build, `/linux` read-only verification, Rust workspace tests, and the full shell/rootfs regression suite (including all new awepkg cases); `Build AWEOS images` is in progress. The docs-only follow-up run [#46810195359](https://github.com/ARARAT33/AWEOS/actions/runs/46810195359) has reached the same stage and also passed shell/rootfs regressions. ISO validation and BIOS/UEFI boot have not yet been reached. No complete image, BIOS, UEFI, or desktop success is claimed.
+
+### Existing boot blocker rechecked
+- PR #76 image run [#46575820707](https://github.com/ARARAT33/AWEOS/actions/runs/46575820707) reached `AWEOS ROOTFS READY: mode=aweui`, then PID 1 (`aweui`) received an invalid-opcode exception at user RIP `0x7f16a53c3cc1`; the kernel panicked with `Attempted to kill init! exitcode=0x00000004`.
+- The faulting bytes begin `c5 f9 ef c0 c5 fe 7f 44` (VEX/AVX instructions). The byte-signature mapper matched the same sequence in `libxkbcommon.so.0`, `libc.so.6`, and `ld-linux-x86-64.so.2`, so it did not uniquely identify the executing ELF. The uploaded QEMU trace contained interrupt/CPU-state records but no `IN:` disassembly records; the targeted instruction trace is therefore not yet useful for attribution.
+- `scripts/build-rootfs.sh` copies host ELF runtime dependencies using `ldd`, but the baseline-ISA checker currently validates the Rust binaries and BusyBox, not every copied runtime library. This is a concrete audit target, not yet a proven root cause.
+
+### Remaining issues and next priorities
+1. Finish exact-head PR #77 Userland Validation and image/boot runs; inspect any new failure at its exact command.
+2. Keep unsigned package installation disabled by default. A real package signature format, trust-anchor provisioning, atomic rollback, archive resource limits, and package ownership/conflict handling are still not implemented.
+3. Review whether all supported tar implementations preserve the required archive-layout semantics; retain fail-closed behavior on unsupported or malformed archives.
+4. Review and progress existing PR #59 for the Linux-sync cleanup defect; its focused shell regressions passed, so do not duplicate its scoped cleanup implementation. Keep the actual upstream sync unrun until the PR is reviewed and merged.
+5. Diagnose the userspace #UD without guessing: make the QEMU trace capture actual instruction records or use a guest-side loaded-object/RIP map, then audit the copied runtime libraries against the x86-64 baseline without rejecting safe, CPU-dispatched IFUNC implementations.
+6. Keep PR #77 draft/unmerged until its complete checks pass; do not touch `/linux` or merge unrelated stacked PRs.
+
+
+### Additional extraction audit — hard-link handling
+- A focused BusyBox tar 1.37 experiment showed that an archive hard-link member targeting an existing absolute filesystem path can be materialized as a hard link during extraction. The prior symlink/special-file check did not catch this because the result is a regular file.
+- `scripts/awepkg.sh` now requires every extracted regular file to have a link count of exactly one before reading the manifest or copying payload data. The package path policy also rejects non-portable/control characters so line-based path processing cannot split unusual filenames.
+- `scripts/test-awepkg-safety.sh` adds a hard-linked payload fixture. This checks that the current package format refuses hardlinks rather than silently importing external filesystem content.
+- These changes are pending fresh GitHub Actions validation; no hardlink-security pass is claimed until the updated test suite completes.
