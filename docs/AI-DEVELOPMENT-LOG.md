@@ -1170,3 +1170,10 @@
 3. Review whether all supported tar implementations preserve the required archive-layout semantics; retain fail-closed behavior on unsupported or malformed archives.
 4. Review and progress existing PR #59 for the Linux-sync cleanup defect; its focused shell regressions passed, so do not duplicate its scoped cleanup implementation. Keep the actual upstream sync unrun until the PR is reviewed and merged.
 5. Continue the kernel/userland boot diagnosis only after the package regression suite reaches the image and QEMU stages.
+
+
+### Additional extraction audit — hard-link handling
+- A focused BusyBox tar 1.37 experiment showed that an archive hard-link member targeting an existing absolute filesystem path can be materialized as a hard link during extraction. The prior symlink/special-file check did not catch this because the result is a regular file.
+- `scripts/awepkg.sh` now requires every extracted regular file to have a link count of exactly one before reading the manifest or copying payload data. The package path policy also rejects non-portable/control characters so line-based path processing cannot split unusual filenames.
+- `scripts/test-awepkg-safety.sh` adds a hard-linked payload fixture. This checks that the current package format refuses hardlinks rather than silently importing external filesystem content.
+- These changes are pending fresh GitHub Actions validation; no hardlink-security pass is claimed until the updated test suite completes.
