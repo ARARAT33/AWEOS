@@ -1162,14 +1162,21 @@
 
 ### Validation status
 - Confirmed with GNU tar and BusyBox tar 1.37 that both normalize leading `../` components when listing/extracting by default. The allowlisted package layout is therefore required in addition to lexical path validation; the implementation does not rely on GNU-only `-P` options that are unavailable in BusyBox tar.
-- The focused GitHub Actions regressions on the updated PR head are pending. No package-manager, image, BIOS, UEFI, or desktop success is claimed for this updated head.
+- On PR #77 head `99afbcfba6a8a3c6082ddaee5873fc1a1d6a935d`, Userland Validation run [#46810195328](https://github.com/ARARAT33/AWEOS/actions/runs/46810195328) has passed shell/C transaction safety tests (including the new traversal-directory, symlink-root, and hardlink cases), repository-boundary verification, Cargo metadata validation, and Rust workspace tests. The x86-64 Rust userland binary build was still running at the last poll.
+- On the same head, image/boot run [#46810195359](https://github.com/ARARAT33/AWEOS/actions/runs/46810195359) passed dependency installation, Limine host-tool build, and the `/linux` read-only check; its Rust test stage was still running. ISO assembly and BIOS/UEFI boot have not yet been reached. No complete workflow, image, BIOS, UEFI, or desktop success is claimed.
+
+### Existing boot blocker rechecked
+- PR #76 image run [#46575820707](https://github.com/ARARAT33/AWEOS/actions/runs/46575820707) reached `AWEOS ROOTFS READY: mode=aweui`, then PID 1 (`aweui`) received an invalid-opcode exception at user RIP `0x7f16a53c3cc1`; the kernel panicked with `Attempted to kill init! exitcode=0x00000004`.
+- The faulting bytes begin `c5 f9 ef c0 c5 fe 7f 44` (VEX/AVX instructions). The byte-signature mapper matched the same sequence in `libxkbcommon.so.0`, `libc.so.6`, and `ld-linux-x86-64.so.2`, so it did not uniquely identify the executing ELF. The uploaded QEMU trace contained interrupt/CPU-state records but no `IN:` disassembly records; the targeted instruction trace is therefore not yet useful for attribution.
+- `scripts/build-rootfs.sh` copies host ELF runtime dependencies using `ldd`, but the baseline-ISA checker currently validates the Rust binaries and BusyBox, not every copied runtime library. This is a concrete audit target, not yet a proven root cause.
 
 ### Remaining issues and next priorities
-1. Run PR #77 Userland Validation and x86_64 build/boot checks; inspect any new failure at its exact command.
-2. Keep unsigned package installation disabled by default. A real package signature format, trust-anchor provisioning, and atomic rollback are still not implemented.
+1. Finish exact-head PR #77 Userland Validation and image/boot runs; inspect any new failure at its exact command.
+2. Keep unsigned package installation disabled by default. A real package signature format, trust-anchor provisioning, atomic rollback, archive resource limits, and package ownership/conflict handling are still not implemented.
 3. Review whether all supported tar implementations preserve the required archive-layout semantics; retain fail-closed behavior on unsupported or malformed archives.
 4. Review and progress existing PR #59 for the Linux-sync cleanup defect; its focused shell regressions passed, so do not duplicate its scoped cleanup implementation. Keep the actual upstream sync unrun until the PR is reviewed and merged.
-5. Continue the kernel/userland boot diagnosis only after the package regression suite reaches the image and QEMU stages.
+5. Diagnose the userspace #UD without guessing: make the QEMU trace capture actual instruction records or use a guest-side loaded-object/RIP map, then audit the copied runtime libraries against the x86-64 baseline without rejecting safe, CPU-dispatched IFUNC implementations.
+6. Keep PR #77 draft/unmerged until its complete checks pass; do not touch `/linux` or merge unrelated stacked PRs.
 
 
 ### Additional extraction audit — hard-link handling
