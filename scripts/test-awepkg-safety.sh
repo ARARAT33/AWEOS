@@ -87,6 +87,18 @@ make_symlink_root_pkg() { # root/ must not redirect package reads outside extrac
     rm -rf "$stage"
 }
 
+make_hardlink_pkg() { # hard links are unsupported and may target outside files
+    local archive="$1"
+    local stage="$WORK/stage_hardlink.$$"
+    rm -rf "$stage"; mkdir -p "$stage/root/usr/share"
+    printf 'PKG_NAME=hardlinked\nPKG_VER=1.0\n' > "$stage/manifest.meta"
+    printf 'hard link fixture\n' > "$stage/root/usr/share/first.txt"
+    ln "$stage/root/usr/share/first.txt" "$stage/root/usr/share/second.txt"
+    (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root) || \
+        fail "could not create hardlink fixture"
+    rm -rf "$stage"
+}
+
 # --- 1. unsigned installs are refused by default ------------------------------
 make_pkg "$WORK/good.awe" demo 1.0 usr/share/demo.txt "demo payload"
 if awepkg install "$WORK/good.awe"; then
@@ -138,6 +150,14 @@ fi
 [ ! -f "$WORK_TARGET/marker.txt" ] || fail "symlink root caused external files to be copied"
 [ ! -f "$WORK_DB/symlinkroot.meta" ] || fail "symlink-root package metadata was recorded"
 pass "symlink and special-file entries are rejected before payload inspection"
+
+# --- 4d. hard links are rejected -----------------------------------------------
+make_hardlink_pkg "$WORK/hardlink.awe"
+if awepkg --allow-unsigned install "$WORK/hardlink.awe"; then
+    fail "package containing hard links was installed"
+fi
+[ ! -f "$WORK_DB/hardlinked.meta" ] || fail "hardlink package metadata was recorded"
+pass "hard links are rejected before package payload inspection"
 
 # --- 5. removal refuses forbidden recorded paths ------------------------------
 printf 'etc/passwd\n' > "$WORK_DB/demo.files"
