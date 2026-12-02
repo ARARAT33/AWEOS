@@ -19,13 +19,13 @@ awepkg() {
     local allow=0
     if [ "${1:-}" = "--allow-unsigned" ]; then allow=1; shift; fi
     AWEOS_PKG_DB_DIR="$WORK/db" AWEOS_PKG_TARGET_ROOT="$WORK/target" \
-        AWEOS_PKG_ALLOW_UNSIGNED=$allow \
+        AWEOS_PKG_TMPDIR="$WORK/tmp" AWEOS_PKG_ALLOW_UNSIGNED=$allow \
         AWEOS_PKG_TAR="${AWEOS_TEST_TAR:-tar}" bash "$AWEPKG" "$@" 2>"$WORK/stderr"
 }
 
 WORK_DB="$WORK/db"
 WORK_TARGET="$WORK/target"
-mkdir -p "$WORK_DB" "$WORK_TARGET"
+mkdir -p "$WORK_DB" "$WORK_TARGET" "$WORK/tmp"
 
 # --- fixture builders --------------------------------------------------------
 make_pkg() { # $1=archive  $2=name  $3=version  $4=payload-relative-file  $5=payload-content
@@ -48,14 +48,42 @@ make_evil_name_pkg() { # manifest PKG_NAME contains traversal
     rm -rf "$stage"
 }
 
-make_traversal_archive() { # tar member path escapes root/
+make_traversal_archive() { # extra top-level member after tar path normalization
     local archive="$1"
     local stage="$WORK/stage_trav.$$"
-    rm -rf "$stage"; mkdir -p "$stage/root" "$stage/outside"
-    printf 'evil\n' > "$stage/outside/escaped.sh"
+    rm -rf "$stage"; mkdir -p "$stage/root" "$WORK/outside"
+    printf 'evil\n' > "$WORK/outside/escaped.sh"
     printf 'PKG_NAME=sneaky\nPKG_VER=1.0\n' > "$stage/manifest.meta"
-    (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root ../outside/escaped.sh 2>/dev/null) \
-        || (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root)
+    # The member is genuinely outside the package root. Do not fall back to a
+    # harmless archive if fixture creation fails.
+    (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root ../outside/escaped.sh) || \
+        fail "could not create traversal archive fixture"
+    ${AWEOS_TEST_TAR:-tar} -tzf "$archive" | grep -qx 'outside/escaped.sh' || \
+        fail "tar traversal fixture did not retain the unexpected member"
+    rm -rf "$stage"
+}
+
+make_traversal_directory_archive() { # extra top-level directory after normalization
+    local archive="$1"
+    local stage="$WORK/stage_trav_dir.$$"
+    rm -rf "$stage"; mkdir -p "$stage/root" "$WORK/outside/empty"
+    printf 'PKG_NAME=sneakydir\nPKG_VER=1.0\n' > "$stage/manifest.meta"
+    (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root ../outside/empty) || \
+        fail "could not create traversal directory fixture"
+    ${AWEOS_TEST_TAR:-tar} -tzf "$archive" | grep -qx 'outside/empty/' || \
+        fail "tar traversal directory fixture did not retain the unexpected member"
+    rm -rf "$stage"
+}
+
+make_symlink_root_pkg() { # root/ must not redirect package reads outside extraction
+    local archive="$1"
+    local stage="$WORK/stage_symlink.$$"
+    rm -rf "$stage"; mkdir -p "$stage" "$WORK/outside"
+    printf 'sensitive fixture\n' > "$WORK/outside/marker.txt"
+    printf 'PKG_NAME=symlinkroot\nPKG_VER=1.0\n' > "$stage/manifest.meta"
+    ln -s "$WORK/outside" "$stage/root"
+    (cd "$stage" && ${AWEOS_TEST_TAR:-tar} -czf "$archive" manifest.meta root) || \
+        fail "could not create symlink-root fixture"
     rm -rf "$stage"
 }
 
@@ -84,13 +112,32 @@ ESCAPED=$(find "$WORK_TARGET" "$WORK_DB" -name 'escape.*' 2>/dev/null || true)
 [ -z "$ESCAPED" ] || fail "traversal package name escaped the database"
 pass "package names containing path traversal are rejected"
 
-# --- 4. archive members escaping root are rejected before extraction ---------
+# --- 4. archive members outside the package root are rejected -----------------
 make_traversal_archive "$WORK/traversal.awe"
 if awepkg --allow-unsigned install "$WORK/traversal.awe"; then
-    fail "archive with traversal member was installed"
+    fail "archive with an unexpected outside member was installed"
 fi
-[ ! -f "$WORK_TARGET/escaped.sh" ] || fail "traversal member escaped the target root"
-pass "archives containing '..' members are rejected before extraction"
+[ ! -f "$WORK_DB/sneaky.meta" ] || fail "unexpected archive member wrote package metadata"
+[ ! -e "$WORK/tmp/outside/escaped.sh" ] || fail "unexpected archive member was extracted"
+pass "archives with unexpected top-level files are rejected before extraction"
+
+# --- 4b. directory entries are validated too ----------------------------------
+make_traversal_directory_archive "$WORK/traversal-dir.awe"
+if awepkg --allow-unsigned install "$WORK/traversal-dir.awe"; then
+    fail "archive with an unexpected outside directory was installed"
+fi
+[ ! -f "$WORK_DB/sneakydir.meta" ] || fail "unexpected directory entry wrote package metadata"
+[ ! -e "$WORK/tmp/outside/empty" ] || fail "unexpected directory entry was extracted"
+pass "unexpected directory entries are rejected before extraction"
+
+# --- 4c. root/ symlinks cannot redirect package reads --------------------------
+make_symlink_root_pkg "$WORK/symlink-root.awe"
+if awepkg --allow-unsigned install "$WORK/symlink-root.awe"; then
+    fail "package with a symlink root was installed"
+fi
+[ ! -f "$WORK_TARGET/marker.txt" ] || fail "symlink root caused external files to be copied"
+[ ! -f "$WORK_DB/symlinkroot.meta" ] || fail "symlink-root package metadata was recorded"
+pass "symlink and special-file entries are rejected before payload inspection"
 
 # --- 5. removal refuses forbidden recorded paths ------------------------------
 printf 'etc/passwd\n' > "$WORK_DB/demo.files"
