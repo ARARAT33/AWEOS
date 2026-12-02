@@ -333,3 +333,31 @@
    compositor first-frame marker for desktop readiness.
 5. Keep PR #55 and this dependent PR draft/unmerged until the full boot matrix
    passes on the reconciled head.
+
+
+## 2026-12-02 — CI: keep disk headroom for the busybox target
+
+### Evidence inspected
+- PR stack #74..#77: Userland Validation passes on the #77 head; the exact-head image/boot run #46810810250 failed before any boot: "make: *** [Makefile:41: busybox] Error 28" — recipe exit 28 (ENOSPC) during the BusyBox build, the same environmental failure PR #74 addressed for run #46227485382.
+- The single-job workflow now runs "cargo test --workspace" before "make image"; the resulting target/debug tree is a new multi-GB consumer the release image build never reuses, which plausibly re-exhausted the cleaned runner.
+
+### Implemented on ci/busybox-enospc-headroom-20261202 (stacked on PR #77 head d5b0379d)
+- .github/workflows/build-aweos-x86_64.yml:
+  - New "Prune Rust debug artifacts" step after the shell/rootfs regressions: removes target/debug (release profile untouched) and records free space in the step summary.
+  - The pre-build cleanup now also removes azure, Julia, Mono, Microsoft, aws-cli and extra toolchain payload directories.
+  - New "Disk headroom before image build" step: removes the no-longer-needed /tmp/limine source tree and records df -h / immediately before the image build so any recurrence is attributable.
+- No production build scripts, Makefile targets, rootfs, installer, updater, or package behavior changed. No files under /linux touched. No force push, no deletions.
+
+### Validation status
+- Connector-only run: nothing was built or booted locally. Fresh exact-head Userland Validation and image/boot runs on the new branch are required; no CI, build, boot, or ENOSPC-fix success is claimed yet.
+
+### Remaining issues
+1. Verify the busybox target completes on the new branch; if ENOSPC recurs, use the new df reports to identify the actual consumer instead of adding more cleanup.
+2. The userspace #UD diagnosis (libxkbcommon/libc/ld-linux signature ambiguity) remains the boot blocker; the QEMU trace still lacks instruction records for attribution.
+3. Package signing, atomic rollback, archive resource limits, and ownership/conflict handling remain unimplemented.
+4. PR #59 (Linux-sync cleanup defect) still awaits review; do not duplicate its scoped work.
+
+### Next run priorities
+1. Read the exact-head results for this branch; if the image build passes, the next failure point (BIOS/UEFI boot) carries the mapper annotations to name the faulting ELF.
+2. Audit copied runtime libraries against the x86-64 baseline without rejecting safe IFUNC/CPU-dispatch implementations.
+3. Keep the #74..#77 stack and this branch draft until complete checks pass.
