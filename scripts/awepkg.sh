@@ -40,7 +40,7 @@ is_valid_pkg_name() {
 # Valid payload path: relative, normalized, no '..' or '.' components.
 is_valid_payload_path() {
     case "$1" in
-        ""|/*|*..*|*./*|*/.|*/..*|*//*) return 1 ;;
+        ""|"."|/*|*..*|*./*|*/.|*/..*|*//*) return 1 ;;
     esac
     case "$1" in
         ..*) return 1 ;;
@@ -67,6 +67,21 @@ validate_payload_path() {
         return 1
     fi
     return 0
+}
+
+# The package format has exactly two top-level entries: manifest.meta and root/.
+# tar implementations may normalize leading ../ components while listing, so
+# reject every normalized member outside this allowlisted package layout too.
+validate_archive_member() {
+    case "$1" in
+        manifest.meta|root|root/*)
+            validate_payload_path "$1"
+            ;;
+        *)
+            echo "Error: rejected unexpected package archive member: '$1'" >&2
+            return 1
+            ;;
+    esac
 }
 
 manifest_value() {
@@ -128,12 +143,25 @@ case "$CMD" in
             exit 1
         fi
 
-        TMP_DIR="/tmp/awepkg_install_$$"
-        rm -rf "$TMP_DIR"
-        mkdir -p "$TMP_DIR" || exit 1
-        chmod 0700 "$TMP_DIR" 2>/dev/null || true
+        TMP_BASE="${AWEOS_PKG_TMPDIR:-/tmp}"
+        if [ ! -d "$TMP_BASE" ]; then
+            echo "Error: package temporary directory '$TMP_BASE' does not exist." >&2
+            exit 1
+        fi
+        TMP_DIR=$(mktemp -d "${TMP_BASE%/}/awepkg_install.XXXXXX") || {
+            echo "Error: could not create a private package temporary directory." >&2
+            exit 1
+        }
+        if ! chmod 0700 "$TMP_DIR"; then
+            echo "Error: could not secure package temporary directory." >&2
+            rm -rf "$TMP_DIR"
+            exit 1
+        fi
 
-        # Validate every archive member path BEFORE extracting anything.
+        # Validate every archive member BEFORE extraction. Normalize the trailing
+        # slash on directory entries instead of skipping them: ../ directories
+        # are just as dangerous as ../ files. The allowlist also catches paths
+        # that tar has normalized while listing the archive.
         if ! "$TAR" -tzf "$ARG" > "$TMP_DIR/members" 2>/dev/null; then
             echo "Error: Failed to read package archive $ARG"
             rm -rf "$TMP_DIR"
@@ -143,9 +171,9 @@ case "$CMD" in
         while IFS= read -r member; do
             [ -n "$member" ] || continue
             case "$member" in
-               */) continue ;;
+                */) member="${member%/}" ;;
             esac
-            if ! validate_payload_path "$member"; then
+            if [ -z "$member" ] || ! validate_archive_member "$member"; then
                 INVALID_MEMBER=1
                 break
             fi
@@ -162,8 +190,19 @@ case "$CMD" in
             exit 1
         fi
 
-        if [ ! -f "$TMP_DIR/manifest.meta" ]; then
-            echo "Error: Invalid .awe package: missing manifest.meta"
+        # The package payload format supports only regular files and directories.
+        # Reject symlinks and special files before inspecting root/; in particular,
+        # root/ must never be a symlink that redirects the subsequent find/copy
+        # operations outside the private extraction directory.
+        SPECIAL_ENTRY=$(find "$TMP_DIR" ! -type d ! -type f -print 2>/dev/null | sed -n '1p')
+        if [ -n "$SPECIAL_ENTRY" ]; then
+            echo "Error: package contains a symlink or special file; refused." >&2
+            rm -rf "$TMP_DIR"
+            exit 1
+        fi
+
+        if [ ! -f "$TMP_DIR/manifest.meta" ] || [ -L "$TMP_DIR/manifest.meta" ]; then
+            echo "Error: Invalid .awe package: missing or unsafe manifest.meta"
             rm -rf "$TMP_DIR"
             exit 1
         fi
