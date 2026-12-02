@@ -1137,3 +1137,36 @@
 2. Continue the boot-fault diagnosis on PR #76 once its image runs report (use the new RIP/Code-to-ELF mapping output).
 3. Keep PR #76 and this PR draft until the full BIOS/UEFI boot matrix passes.
 4. After boot is reproducible, proceed to AYUI IPC authorization hardening and a real signed package format (this change only gates, and does not replace, the unsigned path).
+
+
+## 2026-12-02 run — Correct archive fixtures and close package extraction edge cases
+
+### Repository and CI state inspected
+- Continued from PR #77 branch `fix/awepkg-safe-paths-20261201`, head `43b240c375efccfef4956eb3768ff2c0c986bc75`, stacked on PR #76; no branch was rebased, force-pushed, merged, or deleted.
+- PR #77 Userland Validation run [#46664291454](https://github.com/ARARAT33/AWEOS/actions/runs/46664291454) and x86_64 build/boot run [#46664291295](https://github.com/ARARAT33/AWEOS/actions/runs/46664291295) both stopped in `make test-shell` at `scripts/test-awepkg-safety.sh`. The exact failure was `FAIL: archive with traversal member was installed`; image creation and BIOS/UEFI boot were not reached.
+- The failed fixture created `$stage/outside/escaped.sh` but attempted to archive `../outside/escaped.sh` from `$stage`. That member did not exist, so tar failed and the fixture silently fell back to an ordinary safe archive. This was a test-fixture defect, not evidence that the tested install path accepted a real traversal member.
+- The package scanner also skipped every tar member ending in `/`, which meant directory entries were not subjected to the path policy. In addition, an archive could provide `root/` as a symlink; following it while enumerating payload files could redirect package reads outside the extraction directory.
+- The scheduled upstream-sync run [#46749635183](https://github.com/ARARAT33/AWEOS/actions/runs/46749635183) failed after removing tracked `linux/`: `git read-tree --prefix=linux/ -u linux-upstream/master` reported `fatal: path 'linux' exists on disk, but not in the index`. This is a separate workflow defect and remains a follow-up item; no upstream kernel update was pushed.
+
+### Changes made on `fix/awepkg-safe-paths-20261201`
+- `scripts/awepkg.sh`:
+  - Replaced the predictable PID-based extraction directory with a unique private `mktemp -d` directory; failure to create or secure it aborts installation.
+  - Validates directory entries after removing only their final trailing slash; it no longer skips directory names.
+  - Restricts archive members to the existing package layout: only `manifest.meta`, `root`, and paths beneath `root/` are accepted. This also rejects unexpected members after GNU tar or BusyBox tar has normalized leading traversal components in its listing.
+  - Rejects symlinks and special files immediately after extraction and before reading the manifest or traversing `root/`. A symlinked package root can no longer redirect payload enumeration outside the private extraction directory.
+- `scripts/test-awepkg-safety.sh`:
+  - Corrected the outside-member fixture so the referenced file really exists; removed the fallback that silently produced a harmless archive.
+  - Added a directory-entry traversal regression and a symlinked-`root/` regression.
+  - Uses an isolated temporary extraction base and verifies rejected members are not extracted or installed.
+- No files under `/linux` were modified. Unsigned package installation remains disabled by default; the explicit test override is not a signature-verification feature.
+
+### Validation status
+- Confirmed with GNU tar and BusyBox tar 1.37 that both normalize leading `../` components when listing/extracting by default. The allowlisted package layout is therefore required in addition to lexical path validation; the implementation does not rely on GNU-only `-P` options that are unavailable in BusyBox tar.
+- The focused GitHub Actions regressions on the updated PR head are pending. No package-manager, image, BIOS, UEFI, or desktop success is claimed for this updated head.
+
+### Remaining issues and next priorities
+1. Run PR #77 Userland Validation and x86_64 build/boot checks; inspect any new failure at its exact command.
+2. Keep unsigned package installation disabled by default. A real package signature format, trust-anchor provisioning, and atomic rollback are still not implemented.
+3. Review whether all supported tar implementations preserve the required archive-layout semantics; retain fail-closed behavior on unsupported or malformed archives.
+4. Fix the separate `aweos-linux-sync.yml` workspace cleanup failure on an isolated branch, preserving its `/linux`-only staged-change assertion.
+5. Continue the kernel/userland boot diagnosis only after the package regression suite reaches the image and QEMU stages.
