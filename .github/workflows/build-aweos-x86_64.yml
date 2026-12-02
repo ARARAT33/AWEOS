@@ -75,6 +75,28 @@ jobs:
       - name: Run shell and rootfs regression tests
         run: make test-shell
 
+      - name: Prune Rust debug artifacts
+        run: |
+          set -euo pipefail
+          # cargo test --workspace fills target/debug with several GB that the
+          # release image build never reuses. This job runs the tests and the
+          # full image build in one workspace, so keeping the debug tree on disk
+          # re-exhausted the runner and failed the busybox target with recipe
+          # exit code 28 (ENOSPC). The release profile artifacts are untouched.
+          du -sh target/debug 2>/dev/null || true
+          rm -rf target/debug
+          echo '## Disk space after debug-artifact prune' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Disk headroom before image build
+        run: |
+          set -euo pipefail
+          # The Limine host source tree is no longer needed once /usr/local/bin/limine
+          # is installed. Report free space so any ENOSPC recurrence is attributable.
+          rm -rf /tmp/limine
+          echo '## Disk space before image build' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build AWEOS images
         run: |
           set -o pipefail
