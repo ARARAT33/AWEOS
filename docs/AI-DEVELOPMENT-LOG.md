@@ -1224,3 +1224,18 @@
 - Corrected the expression to escape each dot once. The existing fake-QEMU test exercises both the valid filter and an invalid filter; the new exact-head workflow must confirm the correction.
 - No production boot code, kernel source, or package behavior changed. The BIOS/UEFI build tests remain pending; no boot success is claimed.
 
+### 2026-12-03 exact-head validation and architecture audit
+- Exact-head Userland Validation passed on PR run [#47035327694](https://github.com/ARARAT33/AWEOS/actions/runs/47035327694) and push run [#47035321236](https://github.com/ARARAT33/AWEOS/actions/runs/47035321236). Both completed shell/C safety tests, repository-boundary validation, Cargo metadata, `cargo test --workspace`, x86-64 baseline userland build, and expected-binary checks successfully.
+- Exact-head image/boot runs [#47035327714](https://github.com/ARARAT33/AWEOS/actions/runs/47035327714) and [#47035321348](https://github.com/ARARAT33/AWEOS/actions/runs/47035321348) passed the runner disk cleanup, dependency installation, Limine host utility build, pre-build `/linux` integrity check, Rust workspace tests, shell/rootfs regressions, `target/debug` prune, and pre-image disk-headroom steps. At the time of this entry, `Build AWEOS images` was still running; no ISO, BIOS, UEFI, or AYUI first-frame result is claimed.
+- The first reconciled-head run failed in the new QEMU address-filter regression because the shell regex over-escaped the range dots. Commit `e7d697dd115847f9997dc16b1befdc7a4a4aa853` corrected it; the subsequent exact-head userland runs passed the full regression suite.
+- The default build graph was checked against the actual source tree. `Makefile` builds the Rust workspace, Linux kernel, BusyBox, rootfs, initramfs, ISO, and disk image; it does not compile the C trees under `src/gui`, `src/aosin`, `src/installer`, `src/updater`, or `src/wlin`. The default rootfs launches `/usr/bin/aweui`, built from the Rust `AWEUI` workspace.
+- The current Rust AYUI compositor calls Smithay's `winit::init::<GlesRenderer>()` directly. `AWEUI/src/renderer.rs` declares `DrmKms`, `Winit`, and `Headless` modes, but the active compositor path does not select a DRM/KMS or headless backend. The C framebuffer UI in `src/gui` is not part of the default Makefile build. README claims about a native C framebuffer desktop and integrated C AOSIN/installer/updater/WLIN therefore need reconciliation with the actual build graph.
+- AWEOS currently uses the upstream Linux kernel with a custom userland and desktop; it is not an independent kernel. The Device Identity Manager is still isolated in open PR #64, and the full device/service discovery and secure peer-to-peer platform is not integrated into the current #77/#78 stack.
+
+### Next priorities
+1. Finish the exact-head image build and inspect the BIOS/UEFI results and bounded trace. Do not weaken the rootfs or AYUI first-frame readiness gates.
+2. If rootfs hand-off succeeds but AYUI fails, implement and test a real DRM/KMS backend or integrate the existing framebuffer path; do not treat a headless placeholder as a desktop success.
+3. Align README and build targets with what is actually compiled; decide which C subsystems are legacy versus intended production modules, then integrate them with tests rather than claiming they are already in the image.
+4. Continue the Network Platform from the existing Device Identity Manager work only after reviewing its PR chain; service discovery, authenticated D2D transport, reconnect, and offline operation remain unfinished.
+5. Review existing PR #59 for the Linux-sync worktree cleanup; keep the upstream `/linux` tree untouched outside that scoped workflow fix.
+
