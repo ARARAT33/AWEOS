@@ -51,7 +51,9 @@ jobs:
           # workflow never uses.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /usr/lib/jvm /usr/share/swift /usr/share/miniconda
+            /usr/lib/jvm /usr/share/swift /usr/share/miniconda \
+            /usr/local/share/powershell /opt/hostedtoolcache/PyPy /usr/local/julia \
+            /usr/share/R /usr/share/kotlinc /usr/local/share/chromium /opt/mssql-tools
           sudo docker image prune -af >/dev/null 2>&1 || true
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
@@ -199,6 +201,12 @@ jobs:
               echo "No QEMU $mode emulator debug trace was produced." >> "$GITHUB_STEP_SUMMARY"
             fi
 
+            faultmaplog="build/qemu-$mode-fault-map.log"
+            if [ -s "$faultmaplog" ]; then
+              echo "## QEMU $mode fault-byte map" >> "$GITHUB_STEP_SUMMARY"
+              cat "$faultmaplog" >> "$GITHUB_STEP_SUMMARY"
+            fi
+
             usertracelog="build/qemu-$mode-user-isa-trace.log"
             if [ -s "$usertracelog" ]; then
               echo "## QEMU $mode targeted userspace ISA trace (last 200 lines)" >> "$GITHUB_STEP_SUMMARY"
@@ -220,6 +228,8 @@ jobs:
             build/qemu-uefi-debug.log
             build/qemu-bios-user-isa-trace.log
             build/qemu-uefi-user-isa-trace.log
+            build/qemu-bios-fault-map.log
+            build/qemu-uefi-fault-map.log
             build/qemu-bios-initial.log
             build/qemu-bios-initial-debug.log
             build/qemu-bios-interrupt-retry.log

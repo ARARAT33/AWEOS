@@ -108,4 +108,24 @@ if AWEOS_OVMF_FIRMWARE="$TEMP_ROOT/missing-ovmf.fd" \
 fi
 grep -Fq 'ERROR: OVMF firmware not found; UEFI boot test is required.' "$TEMP_ROOT/uefi-missing.out"
 
-echo "PASS: QEMU boot validation requires compositor readiness, validates filtered instruction tracing, and cannot skip UEFI firmware."
+# The fault-byte mapper result must be persisted to its own log and to the
+# step summary, and its match annotations must not be crowded out by the
+# diagnostic tails under the per-step annotation cap.
+mkdir -p "$BUILD_DIR/fault-elfs"
+printf 'XA\310\231\357\300\310\236\177\0440Y' > "$BUILD_DIR/fault-elfs/fault-fixture.bin"
+printf '%s\n' \
+    'AWEOS ROOTFS READY: mode=aweui' \
+    'RIP: 0033:0x0000000000001234' \
+    'Code: 48 89 e5 <c5> f9 ef c0 c5 fe 7f 44 24 30' \
+    'AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1' \
+    > "$TEMP_ROOT/fault-map-scenario.log"
+GITHUB_STEP_SUMMARY="$TEMP_ROOT/step-summary.md" AWEOS_FAULT_ELF_ROOTS="$BUILD_DIR/fault-elfs" \
+    PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/fault-map-scenario.log" \
+    AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-bios-faultmap.args" \
+    bash "$SCRIPT_DIR/run-qemu-tests.sh" "$BUILD_DIR" bios > "$TEMP_ROOT/fault-map.out" 2>&1
+test -s "$BUILD_DIR/qemu-bios-fault-map.log" || { echo "ERROR: fault-byte mapper output was not persisted to its log." >&2; exit 1; }
+grep -Fq 'AWEOS FAULT MAP MATCH' "$BUILD_DIR/qemu-bios-fault-map.log"
+grep -Fq 'AWEOS FAULT MAP MATCH' "$TEMP_ROOT/fault-map.out"
+grep -Fq '## QEMU BIOS fault-byte map' "$TEMP_ROOT/step-summary.md"
+
+echo "PASS: QEMU boot validation requires compositor readiness, validates filtered instruction tracing, cannot skip UEFI firmware, and persists fault-byte mapper results."

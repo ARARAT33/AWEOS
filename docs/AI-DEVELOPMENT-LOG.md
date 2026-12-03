@@ -1239,3 +1239,28 @@
 4. Continue the Network Platform from the existing Device Identity Manager work only after reviewing its PR chain; service discovery, authenticated D2D transport, reconnect, and offline operation remain unfinished.
 5. Review existing PR #59 for the Linux-sync worktree cleanup; keep the upstream `/linux` tree untouched outside that scoped workflow fix.
 
+
+
+## 2026-12-03 run 2 — Fault-map visibility fix and annotation-budget repair
+
+### Exact-head CI results inspected (previous run's evidence)
+- Image/boot run [#47035321348](https://github.com/ARARAT33/AWEOS/actions/runs/47035321348) (push): image built; BIOS and UEFI both reached the rootfs hand-off and then died in the same userspace #UD: `RIP: 0033:0x...` with `Code: ... <c5> f9 ef c0 c5 fe 7f 44 24 30 ...` — a VEX-encoded `vpxor`/`vmovdqu` sequence executing on the pinned `-cpu qemu64` baseline. This is the first run where both firmware paths get into the same userspace fault, which is strong boot-progress evidence.
+- Image/boot run [#47035327714](https://github.com/ARARAT33/AWEOS/actions/runs/47035327714) (pull_request, same commit): failed earlier at `Makefile:41: busybox` with recipe exit code 28 (ENOSPC) even after the headroom steps — the disk fix is still intermittent between same-commit runs.
+- The per-step `::error::` annotation list showed exactly 10 entries per boot step (8 ISA-trace tails + 2 fault-evidence lines) and no `AWEOS FAULT MAP MATCH` line: GitHub caps error annotations at 10 per step, so `map-user-fault-bytes.sh` output was silently dropped and the exact rootfs ELF containing the AVX bytes remains unidentified.
+
+### Changes on this branch
+- `scripts/run-qemu-tests.sh`: `annotate_log_tail` now emits 3 lines per log instead of 8, keeping every boot step inside the 10-annotation cap and reserving slots for the mapper result.
+- `scripts/run-qemu-tests.sh`: the fault-byte mapper output is persisted to `build/qemu-<mode>-fault-map.log`, appended to `GITHUB_STEP_SUMMARY` when present, echoed to stderr, and up to two `::error::AWEOS FAULT MAP` match annotations are emitted.
+- `.github/workflows/build-aweos-x86_64.yml`: additional preinstalled payloads are removed before the build (powershell, PyPy, Julia, R, kotlin, chromium, mssql-tools) to stabilize the ENOSPC flake; fault-map logs are published to the step summary and uploaded in the diagnostics artifact.
+- `scripts/test-qemu-boot-readiness.sh`: new regression proves the mapper output is persisted to its log, surfaced in stdout, and written to the step summary for a synthetic userspace fault with the observed byte signature.
+- No kernel, rootfs payload, installer, or package-manager behavior changed; no files under `/linux` were touched.
+
+### Validation status
+- Exact-head Userland Validation and image/boot workflows are required on the new head; no boot or compositor success is claimed.
+- The AVX `#UD` in userspace is diagnosed but not yet attributed to a specific rootfs ELF; the next artifact must contain the fault-map log before any fix to kernel, rootfs payload, or ISA policy is made.
+
+### Next run priorities
+1. Read `build/qemu-{bios,uefi}-fault-map.log` from the next diagnostics artifact and identify the exact ELF/offset containing `c5 f9 ef c0 c5 fe 7f 44`.
+2. If the match is in a host-copied shared object (glibc/ld.so are copied by `copy_runtime_deps` without any ISA policy), design a fail-closed policy for runtime dependencies; if it is in an AWEOS binary, tighten the corresponding build flags.
+3. Confirm the additional disk cleanup removes the intermittent busybox ENOSPC (recipe exit 28).
+4. Keep PR #78 draft and unmerged until BIOS and UEFI boot checks pass.
