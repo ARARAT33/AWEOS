@@ -361,3 +361,36 @@
 1. Read the exact-head results for this branch; if the image build passes, the next failure point (BIOS/UEFI boot) carries the mapper annotations to name the faulting ELF.
 2. Audit copied runtime libraries against the x86-64 baseline without rejecting safe IFUNC/CPU-dispatch implementations.
 3. Keep the #74..#77 stack and this branch draft until complete checks pass.
+
+## 2026-12-03 run — Recover BIOS/UEFI boot-stage evidence without weakening boot gates
+
+### Repository and workflow state inspected
+- Default branch: `master`, head `d4d300545558d660abb2127d297d3a00ef017dae` (2026-11-17). The repository contains the upstream Linux tree under `/linux`, a Make/Cargo userspace build, Limine BIOS/UEFI boot assets, a BusyBox initramfs/rootfs pipeline, AYUI/AWEUI applications, AOSIN/package scripts, and installer/updater code. The `/linux` tree remains a strict read-only boundary.
+- Continued from PR #78 (`ci/busybox-enospc-headroom-20261202`, previous head `fa75162820f16698130676630bf791c8fe8b7772)); PRs #74–#78 remain open/draft and were not merged or rewritten.
+- Exact image run [#46903095234](https://github.com/ARARAT33/AWEOS/actions/runs/46903095234), commit `30145db3ae07`: Rust workspace tests and shell/rootfs regressions passed; the kernel, rootfs, ISO and disk image were built; the BIOS boot test failed before the rootfs init hand-off. The uploaded artifact shows an empty `qemu-bios.log` and a 2.7 KiB debug log ending in two CPU resets and `Triple fault`. The old combined QEMU target stopped on BIOS failure, so UEFI was not independently tested in that run.
+- Current scheduled Linux sync run [#47021292199](https://github.com/ARARAT33/AWEOS/actions/runs/47021292199) failed at `git read-tree --prefix=linux/ -u linux-upstream/master`: `fatal: path 'linux' exists on disk, but not in the index`. Existing PR #59 already targets this scoped worktree-cleanup defect; no duplicate Linux-sync fix was created and no `/linux` files were touched.
+- Prior focused QEMU diagnostics work already exists on PR #61. This run reuses that implementation rather than creating a parallel diagnostic design.
+
+### Changes committed to `ci/busybox-enospc-headroom-20261202`
+- `scripts/run-qemu-tests.sh`: adds validated `AWEOS_QEMU_TIMEOUT_SECONDS` and optional QEMU `AWEOS_QEMU_DFILTER` controls; defaults remain 100 seconds and the existing low-volume `guest_errors,cpu_reset` trace.
+- `scripts/test-qemu-boot-readiness.sh`: carries forward regression coverage for timeout validation, address-filter validation, and the exact filtered instruction-trace arguments while retaining the strict compositor first-frame and mandatory-UEFI checks.
+- `scripts/test-qemu-runner-invocation.sh`: asserts that BIOS and UEFI are separate CI steps and that the diagnostic retry runs only after a BIOS failure.
+- `.github/workflows/build-aweos-x86_64.yml`:
+  - runs BIOS and UEFI independently, so a BIOS failure no longer suppresses the UEFI result;
+  - on BIOS failure only, preserves the original logs and performs a 15-second bounded `in_asm,int` retry filtered to the previously observed failing address window `0x3c00000..0x3d00000`;
+  - caps the retry debug file at 32 MiB and uploads both original and retry diagnostics;
+  - always runs the post-QEMU `/linux` integrity check.
+- `docs/AI-DEVELOPMENT-LOG.md`: this record. No kernel source, production build script, package behavior, installer, or updater was changed. No force push, deletion, or merge was performed.
+
+### Validation status
+- The preceding exact-branch run #46903095234 confirms image construction and pre-boot tests passed, but BIOS boot failed. It predates this diagnostic integration.
+- This connector-only run did not execute QEMU or the shell regression scripts locally. Fresh exact-head Userland Validation and image/boot workflows are required; no new CI pass, BIOS/UEFI boot success, or AYUI first-frame success is claimed.
+- The original readiness assertions remain strict: a rootfs hand-off alone is not a desktop pass; the compositor first-frame marker is still required.
+
+### Unresolved issues and next priorities
+1. Inspect the new exact-head BIOS interrupt/instruction trace and map the first faulting instruction to its image section/symbol before changing kernel, Limine, ISO layout, or rootfs behavior.
+2. Inspect the independently executed UEFI result and determine whether its first failure matches the BIOS path.
+3. Keep PR #78 and the dependent PR stack draft until the complete BIOS and UEFI boot checks pass.
+4. Progress the existing PR #59 Linux-sync cleanup separately; do not update or rewrite `/linux` outside that scoped fix.
+5. Continue the existing AOSIN security work only after its current PR chain and boot blockers are reconciled; unsigned package installs remain disabled by default and signature verification is not yet implemented.
+
