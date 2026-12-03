@@ -1185,3 +1185,87 @@
 - `scripts/awepkg.sh` now requires every extracted regular file to have a link count of exactly one before reading the manifest or copying payload data. The package path policy also rejects non-portable/control characters so line-based path processing cannot split unusual filenames.
 - `scripts/test-awepkg-safety.sh` adds a hard-linked payload fixture. This checks that the current package format refuses hardlinks rather than silently importing external filesystem content.
 - These changes are pending fresh GitHub Actions validation; no hardlink-security pass is claimed until the updated test suite completes.
+
+## 2026-12-03 run — Reconcile PR #78 stack and capture BIOS/UEFI boot-stage evidence
+
+### Repository and workflow state inspected
+- Default branch: `master`, head `d4d300545558d660abb2127d297d3a00ef017dae` (2026-11-17). The product tree contains the upstream Linux source under `/linux`, a Make/Cargo userspace build, Limine BIOS/UEFI assets, BusyBox initramfs/rootfs, AYUI/AWEUI applications, AOSIN/package scripts, and installer/updater code. `/linux` remains a strict read-only boundary.
+- PR #77 head is `d5b0379d12541f800f307bce033e6328a677d3de`; PR #78's earlier two-commit head was based on `master`, not on #77, and the refs were diverged. The previous run [#46903095234](https://github.com/ARARAT33/AWEOS/actions/runs/46903095234) therefore exercised the master-based CI branch, not the full #77 stack.
+- That pre-stack run passed Rust workspace tests, shell/rootfs regressions, kernel/rootfs/ISO/disk-image construction, but BIOS failed before the rootfs init hand-off. Its artifact had an empty BIOS serial log and a 2.7 KiB QEMU debug log ending with two CPU resets and `Triple fault`; the combined target stopped before independently running UEFI.
+- The current scheduled Linux sync run [#47021292199](https://github.com/ARARAT33/AWEOS/actions/runs/47021292199) failed at `git read-tree --prefix=linux/ -u linux-upstream/master` with `fatal: path 'linux' exists on disk, but not in the index`. Existing PR #59 already addresses this scoped cleanup defect; no duplicate fix was created and no `/linux` file was touched.
+- PR #77 already contains important work that must be preserved: the x86-64 `qemu64` CPU baseline, user-fault instruction tracing and ELF byte mapping, source-built BusyBox, and the expanded rootfs/image validation. This run carries the PR #78 improvements onto that actual base instead of overwriting those changes.
+
+### Changes integrated into `ci/busybox-enospc-headroom-20261202`
+- Reconciled the branch ancestry with PR #77 using a normal merge commit; no force update or history rewrite.
+- `scripts/run-qemu-tests.sh`: added validated `AWEOS_QEMU_TIMEOUT_SECONDS` and optional QEMU `AWEOS_QEMU_DFILTER` controls while preserving PR #77's `qemu64` CPU selection, user-mode fault evidence, targeted ISA trace, and rootfs ELF mapper.
+- `scripts/test-qemu-boot-readiness.sh`: added timeout/filter regressions and retained the strict rootfs/compositor readiness checks.
+- `scripts/test-qemu-runner-invocation.sh`: retained the `qemu64` baseline assertion and added checks for independent BIOS/UEFI workflow steps and the BIOS-only diagnostic retry.
+- `.github/workflows/build-aweos-x86_64.yml`:
+  - prunes only `target/debug` after workspace tests and removes the no-longer-needed `/tmp/limine` source tree before image creation, recording disk headroom;
+  - runs BIOS and UEFI boot checks independently;
+  - on BIOS failure only, preserves the original trace and performs a 15-second bounded `in_asm,int` retry filtered to the previously observed fault window `0x3c00000..0x3d00000`, with a 32 MiB file-size cap;
+  - uploads the initial/retry logs and always checks `/linux` integrity after QEMU.
+- `docs/AI-DEVELOPMENT-LOG.md`: appended this run without removing the existing history.
+
+### Validation status
+- The pre-stack run #46903095234 verifies only the earlier master-based branch; it does not validate the reconciled #77 + #78 tree.
+- The current connector run did not execute the shell regressions or QEMU locally. Fresh exact-head Userland Validation and image/boot workflows are required; no new CI pass, BIOS/UEFI boot success, or AYUI first-frame success is claimed.
+- The boot assertions remain strict: rootfs hand-off is not a desktop pass; AYUI must still submit its first frame.
+
+### Unresolved issues and next priorities
+1. Inspect the new exact-head Userland Validation and image/boot runs; first confirm the added headroom steps let the source-built BusyBox target complete.
+2. Inspect the bounded BIOS interrupt/instruction trace and map the first faulting instruction to its image section/symbol before changing kernel, Limine, ISO, or rootfs behavior.
+3. Inspect the independently executed UEFI result and compare its first failure with BIOS.
+4. Keep PR #78 draft/unmerged until the full BIOS and UEFI boot checks pass.
+5. Progress existing PR #59 separately; do not bypass its scoped cleanup review or modify `/linux`.
+
+### 2026-12-03 CI follow-up — Correct the QEMU address-filter regression
+- Exact-head Userland Validation run [#47035062341](https://github.com/ARARAT33/AWEOS/actions/runs/47035062341) failed in `make test-shell` after the qemu64/workflow regression passed. Inspection isolated the failure to the new valid-address-filter case: the Bash regex in `run-qemu-tests.sh` had two literal backslashes before each dot, so the valid `0xSTART..0xEND` value was rejected.
+- Corrected the expression to escape each dot once. The existing fake-QEMU test exercises both the valid filter and an invalid filter; the new exact-head workflow must confirm the correction.
+- No production boot code, kernel source, or package behavior changed. The BIOS/UEFI build tests remain pending; no boot success is claimed.
+
+### 2026-12-03 exact-head validation and architecture audit
+- Exact-head Userland Validation passed on PR run [#47035327694](https://github.com/ARARAT33/AWEOS/actions/runs/47035327694) and push run [#47035321236](https://github.com/ARARAT33/AWEOS/actions/runs/47035321236). Both completed shell/C safety tests, repository-boundary validation, Cargo metadata, `cargo test --workspace`, x86-64 baseline userland build, and expected-binary checks successfully.
+- Exact-head image/boot runs [#47035327714](https://github.com/ARARAT33/AWEOS/actions/runs/47035327714) and [#47035321348](https://github.com/ARARAT33/AWEOS/actions/runs/47035321348) passed the runner disk cleanup, dependency installation, Limine host utility build, pre-build `/linux` integrity check, Rust workspace tests, shell/rootfs regressions, `target/debug` prune, and pre-image disk-headroom steps. At the time of this entry, `Build AWEOS images` was still running; no ISO, BIOS, UEFI, or AYUI first-frame result is claimed.
+- The first reconciled-head run failed in the new QEMU address-filter regression because the shell regex over-escaped the range dots. Commit `e7d697dd115847f9997dc16b1befdc7a4a4aa853` corrected it; the subsequent exact-head userland runs passed the full regression suite.
+- The default build graph was checked against the actual source tree. `Makefile` builds the Rust workspace, Linux kernel, BusyBox, rootfs, initramfs, ISO, and disk image; it does not compile the C trees under `src/gui`, `src/aosin`, `src/installer`, `src/updater`, or `src/wlin`. The default rootfs launches `/usr/bin/aweui`, built from the Rust `AWEUI` workspace.
+- The current Rust AYUI compositor calls Smithay's `winit::init::<GlesRenderer>()` directly. `AWEUI/src/renderer.rs` declares `DrmKms`, `Winit`, and `Headless` modes, but the active compositor path does not select a DRM/KMS or headless backend. The C framebuffer UI in `src/gui` is not part of the default Makefile build. README claims about a native C framebuffer desktop and integrated C AOSIN/installer/updater/WLIN therefore need reconciliation with the actual build graph.
+- AWEOS currently uses the upstream Linux kernel with a custom userland and desktop; it is not an independent kernel. The Device Identity Manager is still isolated in open PR #64, and the full device/service discovery and secure peer-to-peer platform is not integrated into the current #77/#78 stack.
+
+### Next priorities
+1. Finish the exact-head image build and inspect the BIOS/UEFI results and bounded trace. Do not weaken the rootfs or AYUI first-frame readiness gates.
+2. If rootfs hand-off succeeds but AYUI fails, implement and test a real DRM/KMS backend or integrate the existing framebuffer path; do not treat a headless placeholder as a desktop success.
+3. Align README and build targets with what is actually compiled; decide which C subsystems are legacy versus intended production modules, then integrate them with tests rather than claiming they are already in the image.
+4. Continue the Network Platform from the existing Device Identity Manager work only after reviewing its PR chain; service discovery, authenticated D2D transport, reconnect, and offline operation remain unfinished.
+5. Review existing PR #59 for the Linux-sync worktree cleanup; keep the upstream `/linux` tree untouched outside that scoped workflow fix.
+
+
+
+## 2026-12-03 run 2 — Fault-map visibility fix and annotation-budget repair
+
+### Exact-head CI results inspected (previous run's evidence)
+- Image/boot run [#47035321348](https://github.com/ARARAT33/AWEOS/actions/runs/47035321348) (push): image built; BIOS and UEFI both reached the rootfs hand-off and then died in the same userspace #UD: `RIP: 0033:0x...` with `Code: ... <c5> f9 ef c0 c5 fe 7f 44 24 30 ...` — a VEX-encoded `vpxor`/`vmovdqu` sequence executing on the pinned `-cpu qemu64` baseline. This is the first run where both firmware paths get into the same userspace fault, which is strong boot-progress evidence.
+- Image/boot run [#47035327714](https://github.com/ARARAT33/AWEOS/actions/runs/47035327714) (pull_request, same commit): failed earlier at `Makefile:41: busybox` with recipe exit code 28 (ENOSPC) even after the headroom steps — the disk fix is still intermittent between same-commit runs.
+- The per-step `::error::` annotation list showed exactly 10 entries per boot step (8 ISA-trace tails + 2 fault-evidence lines) and no `AWEOS FAULT MAP MATCH` line: GitHub caps error annotations at 10 per step, so `map-user-fault-bytes.sh` output was silently dropped and the exact rootfs ELF containing the AVX bytes remains unidentified.
+
+### Changes on this branch
+- `scripts/run-qemu-tests.sh`: `annotate_log_tail` now emits 3 lines per log instead of 8, keeping every boot step inside the 10-annotation cap and reserving slots for the mapper result.
+- `scripts/run-qemu-tests.sh`: the fault-byte mapper output is persisted to `build/qemu-<mode>-fault-map.log`, appended to `GITHUB_STEP_SUMMARY` when present, echoed to stderr, and up to two `::error::AWEOS FAULT MAP` match annotations are emitted.
+- `.github/workflows/build-aweos-x86_64.yml`: additional preinstalled payloads are removed before the build (powershell, PyPy, Julia, R, kotlin, chromium, mssql-tools) to stabilize the ENOSPC flake; fault-map logs are published to the step summary and uploaded in the diagnostics artifact.
+- `scripts/test-qemu-boot-readiness.sh`: new regression proves the mapper output is persisted to its log, surfaced in stdout, and written to the step summary for a synthetic userspace fault with the observed byte signature.
+- No kernel, rootfs payload, installer, or package-manager behavior changed; no files under `/linux` were touched.
+
+### Validation status
+- Exact-head Userland Validation and image/boot workflows are required on the new head; no boot or compositor success is claimed.
+- The AVX `#UD` in userspace is diagnosed but not yet attributed to a specific rootfs ELF; the next artifact must contain the fault-map log before any fix to kernel, rootfs payload, or ISA policy is made.
+
+### Next run priorities
+1. Read `build/qemu-{bios,uefi}-fault-map.log` from the next diagnostics artifact and identify the exact ELF/offset containing `c5 f9 ef c0 c5 fe 7f 44`.
+2. If the match is in a host-copied shared object (glibc/ld.so are copied by `copy_runtime_deps` without any ISA policy), design a fail-closed policy for runtime dependencies; if it is in an AWEOS binary, tighten the corresponding build flags.
+3. Confirm the additional disk cleanup removes the intermittent busybox ENOSPC (recipe exit 28).
+4. Keep PR #78 draft and unmerged until BIOS and UEFI boot checks pass.
+
+### Run-2 commit trace
+- `48e7b0b` — persist fault-byte mapper results within the annotation cap and widen disk headroom.
+- `f98ea90` — keep the no-match fault-map grep off pipefail and correct the readiness fixture signature bytes.
+- PR #78 body updated with the run-2 evidence and change list. Exact-head Userland Validation and image/boot workflows on head `f98ea90` are pending; no boot or compositor success is claimed.

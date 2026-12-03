@@ -51,7 +51,9 @@ jobs:
           # workflow never uses.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
             /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /usr/lib/jvm /usr/share/swift /usr/share/miniconda
+            /usr/lib/jvm /usr/share/swift /usr/share/miniconda \
+            /usr/local/share/powershell /opt/hostedtoolcache/PyPy /usr/local/julia \
+            /usr/share/R /usr/share/kotlinc /usr/local/share/chromium /opt/mssql-tools
           sudo docker image prune -af >/dev/null 2>&1 || true
           sudo apt-get clean
           sudo rm -rf /var/lib/apt/lists/*
@@ -92,7 +94,26 @@ jobs:
       - name: Run shell and rootfs regression tests
         run: make test-shell
 
+      - name: Prune Rust debug artifacts
+        run: |
+          set -euo pipefail
+          # cargo test --workspace fills target/debug with several GB that the
+          # release image build never reuses. Remove only the debug profile.
+          du -sh target/debug 2>/dev/null || true
+          rm -rf target/debug
+          echo '## Disk space after debug-artifact prune' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Disk headroom before image build
+        run: |
+          set -euo pipefail
+          # The Limine source tree is no longer needed after installing its host utility.
+          rm -rf /tmp/limine
+          echo '## Disk space before image build' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build AWEOS images
+        id: image_build
         run: |
           set -o pipefail
           AWEOS_LIMINE_CONFIG=Bootloader/x86_64/limine-ci.conf make image 2>&1 | tee build-make-image.log
@@ -115,10 +136,50 @@ jobs:
           fi
 
       - name: Verify /linux after build
+        id: linux_after_build
         run: ./scripts/verify-linux-readonly.sh
 
-      - name: Boot-test BIOS and UEFI ISO
-        run: make test-qemu
+      - name: Boot-test BIOS ISO
+        id: qemu_bios
+        if: always() && steps.image_build.outcome == 'success' && steps.linux_after_build.outcome == 'success'
+        run: bash ./scripts/run-qemu-tests.sh build bios
+
+      - name: Boot-test UEFI ISO
+        id: qemu_uefi
+        if: always() && steps.image_build.outcome == 'success' && steps.linux_after_build.outcome == 'success'
+        run: bash ./scripts/run-qemu-tests.sh build uefi
+
+      - name: Retry BIOS with a bounded instruction and interrupt trace
+        if: failure() && steps.qemu_bios.outcome == 'failure'
+        env:
+          AWEOS_QEMU_DEBUG_FLAGS: in_asm,int,guest_errors,cpu_reset
+          AWEOS_QEMU_DFILTER: "0x3c00000..0x3d00000"
+          AWEOS_QEMU_TIMEOUT_SECONDS: '15'
+        run: |
+          set -euo pipefail
+          # Preserve the original low-volume trace before the retry overwrites it.
+          if [ -f build/qemu-bios.log ]; then
+            cp build/qemu-bios.log build/qemu-bios-initial.log
+          fi
+          if [ -f build/qemu-bios-debug.log ]; then
+            cp build/qemu-bios-debug.log build/qemu-bios-initial-debug.log
+          fi
+
+          # Keep the diagnostic artifact bounded even if the guest begins
+          # generating a high volume of interrupt trace records.
+          ulimit -f 65536
+          set +e
+          bash scripts/run-qemu-tests.sh build bios > build/qemu-bios-interrupt-retry.log 2>&1
+          retry_status=$?
+          set -e
+          echo "BIOS instruction/interrupt-trace retry exit status: $retry_status" >> "$GITHUB_STEP_SUMMARY"
+          tail -n 100 build/qemu-bios-interrupt-retry.log >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -s build/qemu-bios-debug.log ]; then
+            echo "## BIOS filtered instruction/interrupt trace tail" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 100 build/qemu-bios-debug.log >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # This is diagnostic-only. The original QEMU step remains failed.
+          exit 0
 
       - name: Publish QEMU boot failure diagnostics
         if: failure()
@@ -138,6 +199,12 @@ jobs:
               tail -n 200 "$debuglog" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "No QEMU $mode emulator debug trace was produced." >> "$GITHUB_STEP_SUMMARY"
+            fi
+
+            faultmaplog="build/qemu-$mode-fault-map.log"
+            if [ -s "$faultmaplog" ]; then
+              echo "## QEMU $mode fault-byte map" >> "$GITHUB_STEP_SUMMARY"
+              cat "$faultmaplog" >> "$GITHUB_STEP_SUMMARY"
             fi
 
             usertracelog="build/qemu-$mode-user-isa-trace.log"
@@ -161,9 +228,15 @@ jobs:
             build/qemu-uefi-debug.log
             build/qemu-bios-user-isa-trace.log
             build/qemu-uefi-user-isa-trace.log
+            build/qemu-bios-fault-map.log
+            build/qemu-uefi-fault-map.log
+            build/qemu-bios-initial.log
+            build/qemu-bios-initial-debug.log
+            build/qemu-bios-interrupt-retry.log
           if-no-files-found: ignore
 
       - name: Verify /linux after QEMU tests
+        if: always()
         run: ./scripts/verify-linux-readonly.sh
 
       - name: Verify release artifacts

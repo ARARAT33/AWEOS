@@ -18,12 +18,16 @@ echo "=========================================="
 echo "AWEOS QEMU boot verification"
 echo "=========================================="
 
-# Emit the last serial-log lines as GitHub error annotations so the concrete
-# failure is readable on the workflow run page without an authenticated session.
+# Emit serial-log lines as GitHub error annotations so the concrete failure is
+# readable on the workflow run page without an authenticated session.
+# GitHub shows at most 10 error annotations per step; image/boot run
+# #47035321348 spent all 10 on diagnostic tails, so the fault-byte mapper
+# result was dropped. Keep each tail at 3 lines so the mapper's match
+# annotations survive the cap.
 annotate_log_tail() {
     local logfile="$1" label="$2"
     [ -f "${logfile}" ] || return 0
-    tail -n 8 "${logfile}" | while IFS= read -r line; do
+    tail -n 3 "${logfile}" | while IFS= read -r line; do
         [ -n "${line}" ] || continue
         echo "::error::AWEOS ${label} diagnostic tail: ${line}"
     done
@@ -46,14 +50,37 @@ test_boot() {
     local mode_lc="${mode,,}"
     local debuglog="${BUILD_DIR}/qemu-${mode_lc}-debug.log"
     local debug_flags="${AWEOS_QEMU_DEBUG_FLAGS:-guest_errors,cpu_reset}"
+    local timeout_seconds="${AWEOS_QEMU_TIMEOUT_SECONDS:-100}"
+    local dfilter="${AWEOS_QEMU_DFILTER:-}"
+    local -a dfilter_args=()
     shift 2
+
+    case "${timeout_seconds}" in
+        ''|*[!0-9]*)
+            echo "ERROR: AWEOS_QEMU_TIMEOUT_SECONDS must be a positive integer." >&2
+            return 2
+            ;;
+    esac
+    if [ "${timeout_seconds}" -lt 1 ]; then
+        echo "ERROR: AWEOS_QEMU_TIMEOUT_SECONDS must be greater than zero." >&2
+        return 2
+    fi
+
+    if [[ -n "${dfilter}" ]]; then
+        if [[ ! "${dfilter}" =~ ^0x[[:xdigit:]]+\.\.0x[[:xdigit:]]+$ ]]; then
+            echo "ERROR: AWEOS_QEMU_DFILTER must use QEMU's 0xSTART..0xEND range syntax." >&2
+            return 2
+        fi
+        dfilter_args=(-dfilter "${dfilter}")
+    fi
 
     echo "Testing AWEOS ${mode} boot..."
     echo "QEMU debug trace: ${debuglog} (flags: ${debug_flags})"
+    if [[ -n "${dfilter}" ]]; then echo "QEMU debug address filter: ${dfilter}"; fi
     rm -f "${logfile}" "${debuglog}"
 
     set +e
-    timeout 100s "$@" -d "${debug_flags}" -D "${debuglog}" >"${logfile}" 2>&1
+    timeout "${timeout_seconds}s" "$@" "${dfilter_args[@]}" -d "${debug_flags}" -D "${debuglog}" >"${logfile}" 2>&1
     local rc=$?
     set -e
 
@@ -75,12 +102,30 @@ test_boot() {
 
         # Map the faulting instruction bytes to a concrete rootfs ELF and file
         # offset, so the faulting RIP is attributed to a real binary.
+        # The mapper's full output is persisted to a log and to the step
+        # summary, because the per-step ::error:: annotation cap must stay
+        # reserved for the mapper's concrete match lines.
         local fault_root="${AWEOS_FAULT_ELF_ROOTS:-${BUILD_DIR}/rootfs}"
+        local fault_map_log="${BUILD_DIR}/qemu-${mode_lc}-fault-map.log"
         if [ -d "${fault_root}" ]; then
-            if bash "$(dirname "${BASH_SOURCE[0]}")/map-user-fault-bytes.sh" "${logfile}" "${fault_root}"; then
-                :
-            else
-                echo "WARNING: fault-byte mapping could not identify a rootfs ELF." >&2
+            set +e
+            bash "$(dirname "${BASH_SOURCE[0]}")/map-user-fault-bytes.sh" "${logfile}" "${fault_root}" >"${fault_map_log}" 2>&1
+            local map_status=$?
+            set -e
+            cat "${fault_map_log}" >&2
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                {
+                    echo "## QEMU ${mode} fault-byte map"
+                    cat "${fault_map_log}"
+                } >>"${GITHUB_STEP_SUMMARY}"
+            fi
+            # Process substitution: a no-match grep must not trip pipefail here.
+            while IFS= read -r line; do
+                [ -n "${line}" ] || continue
+                echo "${line}"
+            done < <(grep -E '::error::AWEOS FAULT MAP' "${fault_map_log}" | head -n 2)
+            if [ "${map_status}" -ne 0 ]; then
+                echo "WARNING: fault-byte mapping could not identify a rootfs ELF (exit ${map_status}); see ${fault_map_log}." >&2
             fi
         fi
     fi
