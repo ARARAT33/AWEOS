@@ -1264,3 +1264,8 @@
 2. If the match is in a host-copied shared object (glibc/ld.so are copied by `copy_runtime_deps` without any ISA policy), design a fail-closed policy for runtime dependencies; if it is in an AWEOS binary, tighten the corresponding build flags.
 3. Confirm the additional disk cleanup removes the intermittent busybox ENOSPC (recipe exit 28).
 4. Keep PR #78 draft and unmerged until BIOS and UEFI boot checks pass.
+
+### Run-2 commit trace
+- `48e7b0b` — persist fault-byte mapper results within the annotation cap and widen disk headroom.
+- `f98ea90` — keep the no-match fault-map grep off pipefail and correct the readiness fixture signature bytes.
+- PR #78 body updated with the run-2 evidence and change list. Exact-head Userland Validation and image/boot workflows on head `f98ea90` are pending; no boot or compositor success is claimed.
