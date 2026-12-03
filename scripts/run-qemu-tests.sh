@@ -63,7 +63,7 @@ test_boot() {
     fi
 
     if [[ -n "${dfilter}" ]]; then
-        if [[ ! "${dfilter}" =~ ^0x[[:xdigit:]]+\\.\\.0x[[:xdigit:]]+$ ]]; then
+        if [[ ! "${dfilter}" =~ ^0x[[:xdigit:]]+\.\.0x[[:xdigit:]]+$ ]]; then
             echo "ERROR: AWEOS_QEMU_DFILTER must use QEMU's 0xSTART..0xEND range syntax." >&2
             return 2
         fi

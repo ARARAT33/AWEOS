@@ -1219,3 +1219,8 @@
 4. Keep PR #78 draft/unmerged until the full BIOS and UEFI boot checks pass.
 5. Progress existing PR #59 separately; do not bypass its scoped cleanup review or modify `/linux`.
 
+### 2026-12-03 CI follow-up — Correct the QEMU address-filter regression
+- Exact-head Userland Validation run [#47035062341](https://github.com/ARARAT33/AWEOS/actions/runs/47035062341) failed in `make test-shell` after the qemu64/workflow regression passed. Inspection isolated the failure to the new valid-address-filter case: the Bash regex in `run-qemu-tests.sh` had two literal backslashes before each dot, so the valid `0xSTART..0xEND` value was rejected.
+- Corrected the expression to escape each dot once. The existing fake-QEMU test exercises both the valid filter and an invalid filter; the new exact-head workflow must confirm the correction.
+- No production boot code, kernel source, or package behavior changed. The BIOS/UEFI build tests remain pending; no boot success is claimed.
+
