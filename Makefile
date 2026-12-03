@@ -8,9 +8,13 @@ KERNEL_SRC := $(PWD)/linux
 KERNEL_BUILD_DIR := $(BUILD_DIR)/linux-x86_64
 ISO_PATH := $(BUILD_DIR)/AWEOS-x86_64.iso
 ROOTFS_IMG := $(BUILD_DIR)/rootfs.img
+BUSYBOX_BIN := $(BUILD_DIR)/busybox
 ROOTFS_DIR := $(BUILD_DIR)/rootfs
 INITRAMFS := $(BUILD_DIR)/aweos-initramfs.cpio.gz
 LIMINE_TOOL ?= $(shell command -v limine 2>/dev/null || true)
+# Keep the compressed x86_64 boot path and every Rust userland binary within the architectural baseline ISA.
+AWEOS_KERNEL_CPU_FLAGS ?= -march=x86-64 -mtune=generic -mno-bmi -mno-bmi2
+AWEOS_RUST_CPU_FLAGS ?= -C target-cpu=x86-64
 
 RUST_BINS := aweui aweui-installer aweui-settings aweui-control-center aweui-file-manager \
              aweui-terminal aweui-system-monitor aweui-diagnostics aweui-text-editor \
@@ -19,7 +23,7 @@ SHELL_SCRIPTS := $(shell find scripts -maxdepth 1 -type f -name '*.sh' -print | 
 
 .PHONY: all build verify-linux verify-linux-readonly rust-build userland kernel rootfs \
         initramfs finalize-rootfs iso disk-image image check test test-rust test-shell test-qemu \
-        validate-rootfs verify-artifacts clean
+        validate-rootfs verify-artifacts busybox clean
 
 all: build
 
@@ -29,31 +33,30 @@ verify-linux verify-linux-readonly:
 	@./scripts/verify-linux-readonly.sh
 
 rust-build:
-	@mkdir -p $(BUILD_DIR)
-	@cargo build --workspace --release
-	@set -euo pipefail; \
-	for binary in $(RUST_BINS); do \
-		test -x "target/release/$$binary" || { echo "ERROR: missing Rust binary target/release/$$binary" >&2; exit 1; }; \
-		cp "target/release/$$binary" "$(BUILD_DIR)/$$binary"; \
-	done
+	@AWEOS_RUST_CPU_FLAGS="$(AWEOS_RUST_CPU_FLAGS)" bash ./scripts/build-rust-userland.sh "$(BUILD_DIR)"
 
 userland: rust-build
+
+busybox:
+	@bash ./scripts/build-busybox-baseline.sh "$(BUILD_DIR)"
 
 kernel: verify-linux
 	@mkdir -p $(KERNEL_BUILD_DIR)
 	@./scripts/config-kernel.sh $(KERNEL_SRC) $(KERNEL_BUILD_DIR)
-	@$(MAKE) -C $(KERNEL_SRC) O=$(KERNEL_BUILD_DIR) -j"$$(nproc)" bzImage
+	@$(MAKE) -C $(KERNEL_SRC) O=$(KERNEL_BUILD_DIR) CC="$(CC) $(AWEOS_KERNEL_CPU_FLAGS)" -j"$$(nproc)" bzImage
 	@test -s $(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage
+	@test -s $(KERNEL_BUILD_DIR)/arch/x86/boot/compressed/vmlinux
+	@bash ./scripts/check-kernel-baseline-isa.sh $(KERNEL_BUILD_DIR)/arch/x86/boot/compressed/vmlinux
 
-rootfs: rust-build
-	@AWEOS_DESKTOP=${AWEOS_DESKTOP:-ayui} ./scripts/build-rootfs.sh $(BUILD_DIR)
+rootfs: rust-build busybox
+	@AWEOS_BUSYBOX_BIN="$(BUSYBOX_BIN)" AWEOS_DESKTOP="$${AWEOS_DESKTOP:-ayui}" ./scripts/build-rootfs.sh $(BUILD_DIR)
 	@bash ./scripts/validate-rootfs-layout.sh $(BUILD_DIR)
 
 validate-rootfs:
 	@bash ./scripts/validate-rootfs-layout.sh $(BUILD_DIR)
 
-initramfs: rootfs
-	@./scripts/build-initramfs.sh $(BUILD_DIR)
+initramfs: rootfs busybox
+	@AWEOS_BUSYBOX_BIN="$(BUSYBOX_BIN)" ./scripts/build-initramfs.sh $(BUILD_DIR)
 
 finalize-rootfs: initramfs
 	@set -euo pipefail; \
@@ -101,6 +104,17 @@ test-shell:
 	@bash ./scripts/test-qemu-runner-invocation.sh
 	@bash ./scripts/test-qemu-boot-readiness.sh
 	@bash ./scripts/test-kernel-config-requirements.sh
+	@bash ./scripts/test-kernel-baseline-isa.sh
+	@bash ./scripts/test-x86-64-baseline-isa.sh
+	@bash ./scripts/test-rust-userland-build.sh
+	@bash ./scripts/test-x86-64-baseline-archive.sh
+	@bash ./scripts/test-busybox-build-config.sh
+	@bash ./scripts/test-musl-baseline-build.sh
+	@bash ./scripts/test-musl-baseline-archives.sh
+	@bash ./scripts/test-busybox-tc-disabled.sh
+	@bash ./scripts/test-map-user-fault-bytes.sh
+	@bash ./scripts/test-awepkg-safety.sh
+	@bash ./scripts/test-qemu-user-isa-trace.sh
 
 test-qemu: iso
 	# The runner is tracked without the executable bit; invoke it through Bash.
@@ -113,6 +127,7 @@ verify-artifacts:
 		$(BUILD_DIR)/aweui-control-center $(BUILD_DIR)/aweui-file-manager $(BUILD_DIR)/aweui-terminal \
 		$(BUILD_DIR)/aweui-system-monitor $(BUILD_DIR)/aweui-diagnostics $(BUILD_DIR)/aweui-text-editor \
 		$(BUILD_DIR)/aweui-calculator $(BUILD_DIR)/aweui-firstboot-setup $(BUILD_DIR)/aweui-user-app-template \
+		$(BUSYBOX_BIN) \
 		$(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage $(INITRAMFS) $(ROOTFS_IMG) \
 		$(ISO_PATH) $(BUILD_DIR)/AWEOS-x86_64-disk.img; do \
 		test -s "$$artifact" || { echo "ERROR: missing or empty artifact $$artifact" >&2; exit 1; }; \

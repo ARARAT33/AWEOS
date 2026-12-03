@@ -27,9 +27,14 @@ if ! grep -Eq '^[[:space:]]*@?[[:space:]]*bash[[:space:]]+\./scripts/run-qemu-te
     exit 1
 fi
 
+if ! grep -Fq 'qemu-system-x86_64 -machine q35 -cpu qemu64' "$SCRIPT_DIR/run-qemu-tests.sh"; then
+    echo "ERROR: BIOS and UEFI boot tests must pin the x86-64 baseline qemu64 CPU model." >&2
+    exit 1
+fi
+
 WORKFLOW="$REPO_ROOT/.github/workflows/build-aweos-x86_64.yml"
 grep -Fq 'name: Boot-test BIOS ISO' "$WORKFLOW"
 grep -Fq 'name: Boot-test UEFI ISO' "$WORKFLOW"
 grep -Fq "if: failure() && steps.qemu_bios.outcome == 'failure'" "$WORKFLOW"
 
-echo "PASS: test-qemu invokes the mode-100644 runner and CI tests BIOS/UEFI independently."
+echo "PASS: test-qemu invokes the mode-100644 runner, pins qemu64, and CI tests BIOS/UEFI independently."

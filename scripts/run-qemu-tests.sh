@@ -29,6 +29,17 @@ annotate_log_tail() {
     done
 }
 
+# Emit the fault evidence itself (user RIP and Code bytes) as annotations so
+# the failing instruction is visible on the run page, not only register dumps.
+annotate_fault_lines() {
+    local logfile="$1" label="$2"
+    [ -f "${logfile}" ] || return 0
+    grep -hE 'RIP: 0033:0x[[:xdigit:]]+|(^|[[:space:]])Code: ' "${logfile}" | tail -n 4 | while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        echo "::error::AWEOS ${label} fault evidence: ${line}"
+    done
+}
+
 test_boot() {
     local mode="$1"
     local logfile="$2"
@@ -52,7 +63,7 @@ test_boot() {
     fi
 
     if [[ -n "${dfilter}" ]]; then
-        if [[ ! "${dfilter}" =~ ^0x[[:xdigit:]]+\.\.0x[[:xdigit:]]+$ ]]; then
+        if [[ ! "${dfilter}" =~ ^0x[[:xdigit:]]+\\.\\.0x[[:xdigit:]]+$ ]]; then
             echo "ERROR: AWEOS_QEMU_DFILTER must use QEMU's 0xSTART..0xEND range syntax." >&2
             return 2
         fi
@@ -70,6 +81,32 @@ test_boot() {
     set -e
 
     cat "${logfile}"
+
+    # A userspace SIGILL is reported by the kernel with a user-mode RIP. Capture
+    # a narrowly filtered instruction trace on a second boot so the exact opcode
+    # can be mapped without flooding the normal QEMU debug artifact.
+    if grep -qE 'RIP: 0033:0x[[:xdigit:]]+' "${logfile}"; then
+        annotate_fault_lines "${logfile}" "${mode}"
+
+        local user_trace="${BUILD_DIR}/qemu-${mode_lc}-user-isa-trace.log"
+        echo "Detected a userspace exception; capturing a targeted instruction trace."
+        if bash "$(dirname "${BASH_SOURCE[0]}")/trace-qemu-user-isa-fault.sh" "${logfile}" "${user_trace}" "$@"; then
+            annotate_log_tail "${user_trace}" "${mode} user ISA trace"
+        else
+            echo "WARNING: targeted userspace instruction trace could not be captured." >&2
+        fi
+
+        # Map the faulting instruction bytes to a concrete rootfs ELF and file
+        # offset, so the faulting RIP is attributed to a real binary.
+        local fault_root="${AWEOS_FAULT_ELF_ROOTS:-${BUILD_DIR}/rootfs}"
+        if [ -d "${fault_root}" ]; then
+            if bash "$(dirname "${BASH_SOURCE[0]}")/map-user-fault-bytes.sh" "${logfile}" "${fault_root}"; then
+                :
+            else
+                echo "WARNING: fault-byte mapping could not identify a rootfs ELF." >&2
+            fi
+        fi
+    fi
 
     # timeout(124) is expected because AWEUI is intentionally a long-running compositor.
     if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 124 ]; then
@@ -107,7 +144,8 @@ test_boot() {
 }
 
 if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "bios" ]; then
-    test_boot "BIOS" "${BIOS_LOG}"         qemu-system-x86_64 -machine q35 -m 2048M -cdrom "${ISO_PATH}"         -display none -serial stdio -no-reboot
+    # Pin the CI CPU model to the x86-64 baseline; do not inherit host AVX/BMI features.
+    test_boot "BIOS" "${BIOS_LOG}"         qemu-system-x86_64 -machine q35 -cpu qemu64 -m 2048M -cdrom "${ISO_PATH}"         -display none -serial stdio -no-reboot
 fi
 
 if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "uefi" ]; then
@@ -126,7 +164,7 @@ if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "uefi" ]; then
 
     if [ -n "${UEFI_FIRMWARE}" ] && [ -f "${UEFI_FIRMWARE}" ]; then
         test_boot "UEFI" "${UEFI_LOG}" \
-            qemu-system-x86_64 -machine q35 -m 2048M -bios "${UEFI_FIRMWARE}" \
+            qemu-system-x86_64 -machine q35 -cpu qemu64 -m 2048M -bios "${UEFI_FIRMWARE}" \
             -cdrom "${ISO_PATH}" -display none -serial stdio -no-reboot
     else
         echo "ERROR: OVMF firmware not found; UEFI boot test is required." >&2

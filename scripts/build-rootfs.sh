@@ -19,10 +19,10 @@ mkdir -p "${ROOTFS_DIR}"/{bin,sbin,usr/bin,usr/sbin,usr/lib,usr/share/applicatio
 mkdir -p "${ROOTFS_DIR}/run/user/0"
 chmod 0700 "${ROOTFS_DIR}/run/user/0"
 
-BUSYBOX_BIN="$(command -v busybox || true)"
-test -n "${BUSYBOX_BIN}" || { echo "ERROR: busybox binary not found" >&2; exit 1; }
-cp -L "${BUSYBOX_BIN}" "${ROOTFS_DIR}/bin/busybox"
-chmod 0755 "${ROOTFS_DIR}/bin/busybox"
+BUSYBOX_BIN="${AWEOS_BUSYBOX_BIN:-}"
+test -n "${BUSYBOX_BIN}" && [ -x "${BUSYBOX_BIN}" ] || { echo "ERROR: AWEOS_BUSYBOX_BIN must point to the baseline-built BusyBox binary" >&2; exit 1; }
+bash "$(dirname "${BASH_SOURCE[0]}")/check-x86-64-baseline-isa.sh" "${BUSYBOX_BIN}"
+install -D -m 0755 "${BUSYBOX_BIN}" "${ROOTFS_DIR}/bin/busybox"
 
 RUST_BINS="
 aweui
@@ -41,13 +41,69 @@ aweui-user-app-template
 
 copy_runtime_deps() {
     local binary="$1"
-    command -v ldd >/dev/null 2>&1 || return 0
-    ldd "${binary}" 2>/dev/null |
-        awk '/=> \/|^\/lib/ {print ($3 ~ /^\// ? $3 : $1)}' |
-        while IFS= read -r lib; do
-            [ -f "${lib}" ] || continue
-            install -D -m 0644 "${lib}" "${ROOTFS_DIR}${lib}"
-        done
+    local interpreter
+    local ldd_output
+    local lib
+
+    command -v readelf >/dev/null 2>&1 || {
+        echo "ERROR: readelf is required to inspect ELF runtime interpreters." >&2
+        exit 1
+    }
+    readelf -h "$binary" >/dev/null 2>&1 || {
+        echo "ERROR: userland binary is not a valid ELF executable: $binary" >&2
+        exit 1
+    }
+
+    interpreter="$(LC_ALL=C readelf -l "$binary" | sed -n 's/.*Requesting program interpreter: \(.*\)]/\1/p')"
+    if [ -z "$interpreter" ]; then
+        echo "PASS: $binary has no PT_INTERP (static ELF)."
+        return 0
+    fi
+
+    case "$interpreter" in
+        /*) ;;
+        *) echo "ERROR: ELF interpreter path is not absolute: $interpreter ($binary)" >&2; exit 1 ;;
+    esac
+    case "/$interpreter/" in
+        *"/../"*) echo "ERROR: unsafe ELF interpreter path: $interpreter ($binary)" >&2; exit 1 ;;
+    esac
+    [ -f "$interpreter" ] && [ -x "$interpreter" ] || {
+        echo "ERROR: ELF interpreter is missing or not executable on the build host: $interpreter ($binary)" >&2
+        exit 1
+    }
+
+    command -v ldd >/dev/null 2>&1 || {
+        echo "ERROR: ldd is required to resolve runtime dependencies for $binary" >&2
+        exit 1
+    }
+    if ! ldd_output="$(ldd "$binary" 2>&1)"; then
+        printf '%s\n' "$ldd_output" >&2
+        echo "ERROR: could not resolve runtime dependencies for $binary" >&2
+        exit 1
+    fi
+    if grep -Fq "not found" <<< "$ldd_output"; then
+        printf '%s\n' "$ldd_output" >&2
+        echo "ERROR: unresolved runtime dependency for $binary" >&2
+        exit 1
+    fi
+
+    while IFS= read -r lib; do
+        [ -n "$lib" ] || continue
+        [ -f "$lib" ] || {
+            echo "ERROR: resolved runtime dependency disappeared: $lib ($binary)" >&2
+            exit 1
+        }
+        install -D -m 0644 "$lib" "$ROOTFS_DIR$lib"
+    done < <(printf '%s\n' "$ldd_output" | awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' | sort -u)
+
+    # ldd may list the interpreter as a dependency too. Reinstall it last so
+    # the kernel can execute it when loading this ELF inside the target rootfs.
+    install -D -m 0755 "$interpreter" "$ROOTFS_DIR$interpreter"
+    [ -x "$ROOTFS_DIR$interpreter" ] || {
+        echo "ERROR: copied ELF interpreter is not executable in the rootfs: $interpreter" >&2
+        exit 1
+    }
+    echo "PASS: copied ELF interpreter $interpreter and runtime dependencies for $binary."
 }
 
 for binary in ${RUST_BINS}; do

@@ -25,6 +25,7 @@ AWEOS is a complete, bootable x86_64 Linux operating system featuring **AYUI as 
 - **`/linux` Read-Only Rule**: The upstream Linux kernel source tree in `/linux` is strictly read-only. No files inside `/linux` are added, modified, formatted, patched, or created.
 - **Out-of-Tree Builds**: All Linux kernel configuration (`scripts/config-kernel.sh`) and build outputs are generated out-of-tree in `build/linux-x86_64/`.
 - **Read-Only Protection Guard**: Enforced via `./scripts/verify-linux-readonly.sh` before and after builds and tests.
+- **x86-64 baseline policy**: The kernel, BusyBox and packaged Rust userland are checked against the x86-64 baseline used by QEMU `qemu64`. The installer enables `sha2` 0.9's `force-soft` feature through the same dependency version used by `pwhash` 1.0, so its SHA-512 AVX2 backend is not linked. The only VEX2/VEX3 exception is the exact `memchr` x86_64 `find_avx2` runtime-dispatch thunk, whose CPU/OS-state detection selects the SSE2 path on `qemu64`; EVEX, BMI and lookalike/unconditional AVX code remain rejected.
 
 ## Target Architecture & System Stack
 ```

@@ -41,13 +41,30 @@ jobs:
         with:
           components: rustfmt
 
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          # The image build (Linux kernel, BusyBox, rootfs, initramfs, ISO, disk
+          # image) exhausts the default runner disk: make image failed with
+          # recipe exit code 28 (ENOSPC) during the BusyBox build in image
+          # workflow run #46227485382. Pre-clear preinstalled payloads this
+          # workflow never uses.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/lib/jvm /usr/share/swift /usr/share/miniconda
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          echo '## Disk space before build' >> "$GITHUB_STEP_SUMMARY"
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install build dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
             build-essential bc bison flex libssl-dev libelf-dev libinput-dev libxkbcommon-dev cpio gzip xz-utils \
-            curl xorriso qemu-system-x86 ovmf busybox-static util-linux e2fsprogs \
+            curl xorriso qemu-system-x86 ovmf util-linux e2fsprogs bzip2 musl-tools \
             parted netcat-openbsd pkg-config git patch autoconf automake libtool nasm mtools lld \
             llvm debootstrap rsync
 
@@ -79,10 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           # cargo test --workspace fills target/debug with several GB that the
-          # release image build never reuses. This job runs the tests and the
-          # full image build in one workspace, so keeping the debug tree on disk
-          # re-exhausted the runner and failed the busybox target with recipe
-          # exit code 28 (ENOSPC). The release profile artifacts are untouched.
+          # release image build never reuses. Remove only the debug profile.
           du -sh target/debug 2>/dev/null || true
           rm -rf target/debug
           echo '## Disk space after debug-artifact prune' >> "$GITHUB_STEP_SUMMARY"
@@ -91,8 +105,7 @@ jobs:
       - name: Disk headroom before image build
         run: |
           set -euo pipefail
-          # The Limine host source tree is no longer needed once /usr/local/bin/limine
-          # is installed. Report free space so any ENOSPC recurrence is attributable.
+          # The Limine source tree is no longer needed after installing its host utility.
           rm -rf /tmp/limine
           echo '## Disk space before image build' >> "$GITHUB_STEP_SUMMARY"
           df -h / >> "$GITHUB_STEP_SUMMARY"
@@ -185,6 +198,12 @@ jobs:
             else
               echo "No QEMU $mode emulator debug trace was produced." >> "$GITHUB_STEP_SUMMARY"
             fi
+
+            usertracelog="build/qemu-$mode-user-isa-trace.log"
+            if [ -s "$usertracelog" ]; then
+              echo "## QEMU $mode targeted userspace ISA trace (last 200 lines)" >> "$GITHUB_STEP_SUMMARY"
+              tail -n 200 "$usertracelog" >> "$GITHUB_STEP_SUMMARY"
+            fi
           done
 
       - name: Upload build and QEMU diagnostics
@@ -194,10 +213,13 @@ jobs:
           name: aweos-build-and-boot-diagnostics
           path: |
             build-make-image.log
+            build/busybox
             build/qemu-bios.log
             build/qemu-uefi.log
             build/qemu-bios-debug.log
             build/qemu-uefi-debug.log
+            build/qemu-bios-user-isa-trace.log
+            build/qemu-uefi-user-isa-trace.log
             build/qemu-bios-initial.log
             build/qemu-bios-initial-debug.log
             build/qemu-bios-interrupt-retry.log
@@ -213,6 +235,7 @@ jobs:
           sha256sum \
             build/AWEOS-x86_64.iso \
             build/AWEOS-x86_64-disk.img \
+            build/busybox \
             build/aweos-initramfs.cpio.gz \
             build/rootfs.img \
             build/linux-x86_64/arch/x86/boot/bzImage \
@@ -226,6 +249,7 @@ jobs:
           path: |
             build/AWEOS-x86_64.iso
             build/AWEOS-x86_64-disk.img
+            build/busybox
             build/rootfs.img
             build/aweos-initramfs.cpio.gz
             build/linux-x86_64/arch/x86/boot/bzImage
