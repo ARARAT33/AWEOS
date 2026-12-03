@@ -112,7 +112,7 @@ grep -Fq 'ERROR: OVMF firmware not found; UEFI boot test is required.' "$TEMP_RO
 # step summary, and its match annotations must not be crowded out by the
 # diagnostic tails under the per-step annotation cap.
 mkdir -p "$BUILD_DIR/fault-elfs"
-printf 'XA\310\231\357\300\310\236\177\0440Y' > "$BUILD_DIR/fault-elfs/fault-fixture.bin"
+printf 'XA\305\371\357\300\305\376\177DY' > "$BUILD_DIR/fault-elfs/fault-fixture.bin"
 printf '%s\n' \
     'AWEOS ROOTFS READY: mode=aweui' \
     'RIP: 0033:0x0000000000001234' \

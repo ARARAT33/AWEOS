@@ -119,10 +119,11 @@ test_boot() {
                     cat "${fault_map_log}"
                 } >>"${GITHUB_STEP_SUMMARY}"
             fi
-            grep -E '::error::AWEOS FAULT MAP' "${fault_map_log}" | head -n 2 | while IFS= read -r line; do
+            # Process substitution: a no-match grep must not trip pipefail here.
+            while IFS= read -r line; do
                 [ -n "${line}" ] || continue
                 echo "${line}"
-            done
+            done < <(grep -E '::error::AWEOS FAULT MAP' "${fault_map_log}" | head -n 2)
             if [ "${map_status}" -ne 0 ]; then
                 echo "WARNING: fault-byte mapping could not identify a rootfs ELF (exit ${map_status}); see ${fault_map_log}." >&2
             fi
