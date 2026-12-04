@@ -1284,11 +1284,11 @@
 - Pinned the x86-64 image/boot workflow and userland validation workflow to `ubuntu-24.04`, avoiding the runner's newer amd64v3 package variant.
 - Added `scripts/verify-host-runtime-baseline.sh`. It rejects installed dpkg packages tagged `amd64v2`, `amd64v3`, or `amd64v4`, and rejects host dynamic-loader/libc GNU property notes that require x86-64-v2 or newer.
 - Added a CI preflight step and invoked the same guard from `scripts/build-rootfs.sh` before either the minimal or GNOME rootfs path. This prevents accidental copying of a non-baseline host runtime in local image builds too.
-- Added `scripts/test-host-runtime-baseline.sh` and wired it into `make test-shell`. Fixtures cover a valid baseline host, an amd64v3 package variant, a v3 ELF ISA property, and a missing runtime ELF.
+- Added `scripts/test-host-runtime-baseline.sh` and wired it into `make test-shell`. Fixtures cover a valid baseline host, an amd64v3 package variant, a v3 ELF ISA property, a missing runtime ELF, and a readelf inspection failure.
 - No files under `/linux` were modified. No existing branch, commit, or pull request was deleted or force-updated.
 
 ### Validation status
-- Local fixture regression: **PASS (4/4 cases)**.
+- Local fixture regression: **PASS (5/5 cases)**.
 - `bash -n` for the new verifier and regression script: **PASS**.
 - Exact-head GitHub Userland Validation and BIOS/UEFI image/boot workflows for this new branch: **pending**. No new image build, BIOS boot, UEFI boot, or AYUI first-frame success is claimed.
 
