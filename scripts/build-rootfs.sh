@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
+# The rootfs copies host-linked runtime libraries; reject non-baseline host ELFs.
+bash "$(dirname "${BASH_SOURCE[0]}")/verify-host-runtime-baseline.sh"
+
 if [ "${AWEOS_DESKTOP:-ayui}" = "gnome" ]; then
     exec bash "$(dirname "$0")/build-rootfs-gnome.sh" "$@"
 fi
