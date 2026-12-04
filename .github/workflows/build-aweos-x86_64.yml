@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   build-and-boot-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Keep copied host runtime at the x86-64 baseline.
     timeout-minutes: 180
     steps:
       - name: Checkout AWEOS
@@ -69,6 +69,9 @@ jobs:
             curl xorriso qemu-system-x86 ovmf util-linux e2fsprogs bzip2 musl-tools \
             parted netcat-openbsd pkg-config git patch autoconf automake libtool nasm mtools lld \
             llvm debootstrap rsync
+
+      - name: Verify host runtime baseline
+        run: bash ./scripts/verify-host-runtime-baseline.sh
 
       - name: Build Limine host utility
         run: |
