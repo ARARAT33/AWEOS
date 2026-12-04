@@ -43,11 +43,12 @@ for elf in "$HOST_LOADER" "$HOST_LIBC"; do
         echo "ERROR: required host runtime ELF is missing: $elf" >&2
         exit 1
     }
-    notes="$("$READELF" -n "$elf" 2>&1)" || {
-        printf '%s\n' "$notes" >&2
+    notes=""
+    if ! notes="$(LC_ALL=C "$READELF" -n "$elf" 2>&1)"; then
+        printf '%s\\n' "$notes" >&2
         echo "ERROR: readelf could not inspect host runtime ELF: $elf" >&2
         exit 1
-    }
+    fi
     if grep -Eiq 'x86 ISA needed:.*x86-64-v[234]' <<< "$notes"; then
         echo "ERROR: host runtime ELF requires an x86-64 ISA level above baseline: $elf" >&2
         printf '%s\n' "$notes" | grep -Ei 'x86 ISA needed:' >&2 || true
