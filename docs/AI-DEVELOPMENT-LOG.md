@@ -345,7 +345,7 @@
 ### Changes on `fix/linux-sync-index-tree-20261204`
 - Replaced the invalid index lookup with `git write-tree`, then resolved the staged subtree as `<index-tree>:linux` and compared it with the fetched upstream tree object.
 - Added `scripts/test-linux-sync-index-tree.sh`, which creates isolated local upstream/repository fixtures, mirrors the exact `git rm`/`git read-tree` sequence, verifies the resulting `/linux` subtree hash, and confirms no paths outside `/linux` are staged.
-- Wired the regression into `make test-shell`.
+- Added `.github/workflows/validate-linux-sync.yml`, a focused read-only PR workflow that runs the Git-plumbing regression when the sync workflow or its test changes. The regression is kept outside the system image build graph so this CI-only fix does not trigger unrelated kernel/image builds.
 - No kernel source files or files under `/linux` were changed; the fix is limited to the workflow's Git index verification and its regression test.
 
 ### Validation status
