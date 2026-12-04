@@ -351,7 +351,8 @@
 ### Validation status
 - Local Git-plumbing regression: **PASS**; the staged `/linux` tree hash matched the upstream fixture and the outside-`/linux` staged-path set was empty.
 - `bash -n` for the new regression script: **PASS**.
-- Exact-head GitHub Actions validation and the next scheduled Linux sync run: **pending**. No successful upstream sync or push is claimed.
+- Focused GitHub Actions regression [#47268847035](https://github.com/ARARAT33/AWEOS/actions/runs/47268847035): **PASS**; the job log confirms the staged `/linux` subtree matched the upstream fixture and no paths outside `/linux` were staged.
+- A repeat for the documentation-only final head [#47268858704](https://github.com/ARARAT33/AWEOS/actions/runs/47268858704) is still running. The next scheduled Linux sync run remains pending; no successful upstream sync or push is claimed.
 
 ### Next priorities
 1. Inspect PR #80's exact-head Userland Validation result and verify the new Git plumbing test runs in CI.
