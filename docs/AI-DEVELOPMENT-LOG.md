@@ -1269,3 +1269,32 @@
 - `48e7b0b` — persist fault-byte mapper results within the annotation cap and widen disk headroom.
 - `f98ea90` — keep the no-match fault-map grep off pipefail and correct the readiness fixture signature bytes.
 - PR #78 body updated with the run-2 evidence and change list. Exact-head Userland Validation and image/boot workflows on head `f98ea90` are pending; no boot or compositor success is claimed.
+
+
+## 2026-12-04 run 11 — Prevent amd64v3 host libraries from entering the x86-64 baseline rootfs
+
+### Exact-head evidence inspected
+- Continued from PR #78 head `a87b288ca4d8c1adbcb66ecee8fcb28ea326957e` and inspected its exact-head image/boot run [#47127761592](https://github.com/ARARAT33/AWEOS/actions/runs/47127761592).
+- The run passed Rust workspace tests, shell/rootfs regressions, disk-headroom checks, image creation, and the post-build `/linux` integrity check. Both BIOS and UEFI then failed after the rootfs hand-off because PID 1 (`aweui`) raised `SIGILL`.
+- Both firmware logs report the same VEX instruction bytes at userspace RIP: `c5 f9 ef c0 c5 fe 7f 44 ...`. The fault-byte map matched those bytes in the copied `ld-linux-x86-64.so.2`, `libc.so.6`, and `libxkbcommon.so.0` files.
+- Source inspection confirmed that `scripts/build-rootfs.sh::copy_runtime_deps` copies the host's `ldd` dependencies and ELF interpreter into the target rootfs. The Rust executable ISA check did not validate the ISA baseline of those copied host libraries.
+- The image workflow used `ubuntu-latest`. GitHub migrated that label to Ubuntu 26.04 during October–November 2026; the Ubuntu 26.04 runner image uses the `amd64v3` APT architecture variant. That variant can install AVX/AVX2-enabled libraries even when AWEOS compiles its own binaries for `x86-64` baseline. References: [GitHub runner migration notice](https://github.blog/changelog/2026-09-17-ubuntu-26-generally-available-and-latest-migration/), [runner-image amd64v3 issue](https://github.com/actions/runner-images/issues/15409), and [Ubuntu architecture variants](https://ubuntu.com/project/docs/how-ubuntu-is-made/concepts/supported-architectures/).
+
+### Changes on `fix/rootfs-host-isa-baseline-20261204`
+- Pinned the x86-64 image/boot workflow and userland validation workflow to `ubuntu-24.04`, avoiding the runner's newer amd64v3 package variant.
+- Added `scripts/verify-host-runtime-baseline.sh`. It rejects installed dpkg packages tagged `amd64v2`, `amd64v3`, or `amd64v4`, and rejects host dynamic-loader/libc GNU property notes that require x86-64-v2 or newer.
+- Added a CI preflight step and invoked the same guard from `scripts/build-rootfs.sh` before either the minimal or GNOME rootfs path. This prevents accidental copying of a non-baseline host runtime in local image builds too.
+- Added `scripts/test-host-runtime-baseline.sh` and wired it into `make test-shell`. Fixtures cover a valid baseline host, an amd64v3 package variant, a v3 ELF ISA property, and a missing runtime ELF.
+- No files under `/linux` were modified. No existing branch, commit, or pull request was deleted or force-updated.
+
+### Validation status
+- Local fixture regression: **PASS (4/4 cases)**.
+- `bash -n` for the new verifier and regression script: **PASS**.
+- Exact-head GitHub Userland Validation and BIOS/UEFI image/boot workflows for this new branch: **pending**. No new image build, BIOS boot, UEFI boot, or AYUI first-frame success is claimed.
+
+### Remaining issues and next priorities
+1. Inspect the exact-head CI runs on the pinned Ubuntu 24.04 runner; confirm the host-runtime guard passes before the kernel/image build.
+2. Confirm the new BIOS and UEFI runs no longer fault in the copied dynamic loader or shared libraries and both reach the AYUI first-frame marker. Do not relax the boot readiness assertion.
+3. If the fault persists, inspect the new fault map and identify the exact ELF and instruction before changing CPU flags or the kernel.
+4. Keep this fix stacked on PR #78 and keep the stack draft/unmerged until both boot paths pass.
+5. After the boot baseline is stable, return to the still-open AYUI IPC, package-signing, and Network Platform integration work recorded in earlier entries.
