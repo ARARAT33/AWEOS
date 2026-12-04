@@ -1300,3 +1300,26 @@
 3. If the fault persists, inspect the new fault map and identify the exact ELF and instruction before changing CPU flags or the kernel.
 4. Keep this fix stacked on PR #78 and keep the stack draft/unmerged until both boot paths pass.
 5. After the boot baseline is stable, return to the still-open AYUI IPC, package-signing, and Network Platform integration work recorded in earlier entries.
+## 2026-12-04 run 12 — Baseline fix confirmed in CI; fault moved to a libc syscall path
+
+### Exact-head CI results inspected
+- Image/boot run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174) on this branch head `077b07ec` completed the Ubuntu 24.04 host-runtime preflight and the full image build, then ran both QEMU boot checks to completion.
+- **The AVX `#UD` is gone.** Neither BIOS nor UEFI reports the previous `c5 f9 ef c0 c5 fe 7f ...` VEX fault or a SIGILL in the copied loader/libc. Pinning the runner to Ubuntu 24.04 and failing closed on amd64v2/v3/v4 host packages addressed the root cause recorded in run 11.
+- Both boot paths now fail later and identically, which is genuine boot-progress evidence: after the rootfs hand-off, PID 1 raises a userspace fault inside the copied `libc.so.6` and init dies with `exitcode=0x00000100` (exit status 1), producing `Kernel panic - not syncing: Attempted to kill init!`.
+- The fault-byte mapper attributed both BIOS and UEFI faults to the exact same location: `build/rootfs/lib/x86_64-linux-gnu/libc.so.6 offset=0xa887c signature=48 3d 00 f0 ff ff 77 2c`.
+- The visible instruction window is `... b8 20 01 00 00 0f 05 <48> 3d 00 f0 ff ff 77 2c ...`: `mov eax, 0x120` (syscall number 288 = `accept4` on x86-64), the raw `syscall` instruction, then glibc error-check bytes `cmp rax, -0x1000; ja ...`. The reported faulting RIP lands at the error check immediately after the raw syscall, so the syscall result path is the prime suspect; the exact trap mechanism is not yet proven and is not claimed.
+
+### Changes on this branch
+- `scripts/map-user-fault-bytes.sh`: when the Code: window shows the x86-64 `mov eax, imm32; syscall` prologue immediately before the marked faulting byte, decode and report the syscall number in the signature line and in the `::error::` match annotation. This makes the next identical fault name its syscall without artifact access.
+- `scripts/test-map-user-fault-bytes.sh`: added a fixture using the exact bytes observed in run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174); asserts `syscall=288` is reported with the match, that the match annotation carries the syscall attribution, and that a plain fault without the prologue does not report a syscall. Existing signature, fail-closed, and false-positive cases are preserved.
+- No kernel, rootfs payload, workflow, or AWEOS binary behavior changed; no files under `/linux` were touched.
+
+### Validation status
+- Local checks in this environment: bash syntax accepted, signature extraction and syscall-decode paths verified with a stubbed byte search; GNU `grep -aobP` is unavailable here, so the full `test-map-user-fault-bytes.sh` (including real byte matches) must run on CI, where it is wired into `make test-shell`.
+- Exact-head Userland Validation and image/boot workflows on the new head are required and pending. No boot, AYUI first-frame, or fix success is claimed.
+
+### Next run priorities
+1. Confirm the mapper regression passes on CI, then disassemble `libc.so.6` at offset `0xa887c` (Ubuntu 24.04 glibc) to identify the enclosing libc function for syscall 288.
+2. Determine why PID 1 dies after that syscall: check whether `aweui` legitimately opens sockets, whether the kernel config enables the syscall, and what init prints before exiting with status 1.
+3. Do not change kernel or CPU configuration before the disassembly identifies the enclosing function.
+4. Keep this PR stacked on PR #78 and draft until BIOS and UEFI boot checks pass.
