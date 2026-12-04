@@ -14,6 +14,10 @@ cat > "$WORK/bin/readelf" <<'READelf'
 #!/usr/bin/env bash
 set -euo pipefail
 [ "${1:-}" = "-n" ] && [ -r "${2:-}" ] || exit 2
+if grep -q "readelf-error" "$2"; then
+    echo "fixture readelf failure" >&2
+    exit 1
+fi
 cat "$2"
 READelf
 chmod 0755 "$WORK/bin/readelf"
@@ -73,3 +77,10 @@ if run_check >/dev/null 2>&1; then
     fail "missing libc was accepted"
 fi
 pass "missing runtime ELF is rejected"
+
+printf 'Properties: x86 ISA needed: x86-64-baseline\\n' > "$WORK/libc"
+printf 'readelf-error\\n' > "$WORK/loader"
+if run_check >/dev/null 2>&1; then
+    fail "readelf failure was accepted"
+fi
+pass "readelf inspection errors fail closed"
