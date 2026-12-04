@@ -1290,7 +1290,8 @@
 ### Validation status
 - Local fixture regression: **PASS (5/5 cases)**.
 - `bash -n` for the new verifier and regression script: **PASS**.
-- Exact-head GitHub Userland Validation and BIOS/UEFI image/boot workflows for this new branch: **pending**. No new image build, BIOS boot, UEFI boot, or AYUI first-frame success is claimed.
+- Exact-head Userland Validation run [#47268526876](https://github.com/ARARAT33/AWEOS/actions/runs/47268526876): **PASS**. The log confirms all five host-runtime fixtures passed, and all 12 release userland binaries passed the x86-64 baseline scanner.
+- Exact-head image/boot run [#47268526854](https://github.com/ARARAT33/AWEOS/actions/runs/47268526854): the Ubuntu 24.04 host-runtime preflight, Limine host utility build, and pre-build `/linux` integrity check passed. The full image build is still running; BIOS and UEFI boot tests have not started. No new boot or AYUI first-frame success is claimed.
 
 ### Remaining issues and next priorities
 1. Inspect the exact-head CI runs on the pinned Ubuntu 24.04 runner; confirm the host-runtime guard passes before the kernel/image build.
