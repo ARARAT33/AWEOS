@@ -333,3 +333,28 @@
    compositor first-frame marker for desktop readiness.
 5. Keep PR #55 and this dependent PR draft/unmerged until the full boot matrix
    passes on the reconciled head.
+
+
+## 2026-12-04 run 11 follow-up — Repair the Linux-only sync index-tree check
+
+### Scheduled workflow failure inspected
+- Scheduled Linux sync run [#47267285760](https://github.com/ARARAT33/AWEOS/actions/runs/47267285760) fetched the official upstream tree and correctly determined that `/linux` needed an update.
+- The workflow then ran `git rm -r -- linux` and `git read-tree --prefix=linux/ -u linux-upstream/master`, but failed at `git rev-parse :linux` with `fatal: path 'linux' exists on disk, but not in the index`.
+- The failure is in the verification expression, not the upstream fetch or the intended `/linux` boundary: a directory is not a stage-0 index entry, so `:linux` is not a valid index-stage lookup.
+
+### Changes on `fix/linux-sync-index-tree-20261204`
+- Replaced the invalid index lookup with `git write-tree`, then resolved the staged subtree as `<index-tree>:linux` and compared it with the fetched upstream tree object.
+- Added `scripts/test-linux-sync-index-tree.sh`, which creates isolated local upstream/repository fixtures, mirrors the exact `git rm`/`git read-tree` sequence, verifies the resulting `/linux` subtree hash, and confirms no paths outside `/linux` are staged.
+- Added `.github/workflows/validate-linux-sync.yml`, a focused read-only PR workflow that runs the Git-plumbing regression when the sync workflow or its test changes. The regression is kept outside the system image build graph so this CI-only fix does not trigger unrelated kernel/image builds.
+- No kernel source files or files under `/linux` were changed; the fix is limited to the workflow's Git index verification and its regression test.
+
+### Validation status
+- Local Git-plumbing regression: **PASS**; the staged `/linux` tree hash matched the upstream fixture and the outside-`/linux` staged-path set was empty.
+- `bash -n` for the new regression script: **PASS**.
+- Focused GitHub Actions regression [#47268847035](https://github.com/ARARAT33/AWEOS/actions/runs/47268847035): **PASS**; the job log confirms the staged `/linux` subtree matched the upstream fixture and no paths outside `/linux` were staged.
+- The documentation-only final-head rerun [#47268858704](https://github.com/ARARAT33/AWEOS/actions/runs/47268858704) also completed **PASS**. The next scheduled Linux sync run remains pending; no successful upstream sync or push is claimed.
+
+### Next priorities
+1. Inspect PR #80's exact-head Userland Validation result and verify the new Git plumbing test runs in CI.
+2. Dispatch or await the next scheduled Linux sync workflow and confirm it completes the subtree verification, outside-`/linux` boundary check, and safe commit/push only when the upstream tree differs.
+3. Keep the workflow fix draft/unmerged until the isolated test and actual sync workflow both pass.
