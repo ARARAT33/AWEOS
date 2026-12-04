@@ -81,7 +81,11 @@ jobs:
           test -f linux/Kconfig
           test -d linux/kernel
           test -d linux/arch
-          test "$(git rev-parse :linux)" = "$(git rev-parse linux-upstream/master^{tree})"
+          # A directory is not a stage-0 index entry; resolve the subtree from the index tree.
+          index_tree="$(git write-tree)"
+          indexed_linux_tree="$(git rev-parse "${index_tree}:linux")"
+          upstream_tree="$(git rev-parse linux-upstream/master^{tree})"
+          test "$indexed_linux_tree" = "$upstream_tree"
 
       - name: Verify NOTHING outside /linux changed
         if: steps.compare.outputs.changed == 'true'
