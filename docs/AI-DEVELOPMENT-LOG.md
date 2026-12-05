@@ -1345,3 +1345,15 @@
 2. If shell tests pass, inspect the next image build and BIOS/UEFI logs to continue diagnosing the post-`accept4` libc fault; do not alter kernel syscall behavior without confirming the actual trap and syscall result.
 3. Keep PRs #78 and #79 draft/unmerged until the full BIOS/UEFI boot checks and AYUI first-frame readiness pass.
 4. Separately keep PR #80 draft until the next scheduled Linux sync completes the corrected index-tree and outside-`/linux` checks.
+
+
+### 2026-12-05 diagnostic correction — The current AYUI failure is a backend-selection problem, not an accept4 fault
+
+The QEMU artifact for run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174) was downloaded and the BIOS and UEFI serial logs were inspected directly. This corrects the tentative interpretation in the 2026-12-04 run-12 entry:
+
+- Neither serial log contains a userspace `traps: ... general protection` or `SIGILL` record at the reported `libc.so.6` offset. The displayed user RIP is the task context captured when PID 1 exits; it is not evidence by itself that the `cmp rax, -4096` instruction faulted.
+- The register snapshot shows `ORIG_RAX=0x120` (`accept4`) and `RAX=-512` (`-ERESTARTSYS`) while the kernel call trace includes `do_accept`. That is not sufficient evidence of an unsupported or broken `accept4` syscall.
+- The actual fatal userspace message in both firmware paths is from Smithay/winit: `EventLoopCreation(... neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set.)`. `sbin/init` execs `/usr/bin/aweui` directly as PID 1, with no pre-existing X11 or Wayland display server, so the nested `backend_winit` cannot initialize and AYUI exits. The subsequent kernel panic is the expected consequence of PID 1 exiting, not proof of a kernel syscall fault.
+- Source inspection confirms `AWEUI/src/wayland.rs::run` unconditionally calls `winit::init::<GlesRenderer>()`, while `AWEUI/Cargo.toml` enables `backend_winit` only. There is no real DRM/KMS backend in this path. `AWEUI/src/renderer.rs::BackendMode::DrmKms` is only a small state wrapper and does not implement DRM output or scanout.
+
+**Corrected next engineering priority:** implement and test a real bare-metal DRM/KMS compositor backend (with udev/session/device discovery and an actual output renderer), retain winit only as an explicitly selected nested-development backend, and change the boot readiness assertion to require the real DRM backend to initialize and submit a frame. Do not add a fake headless success marker, start a hidden virtual display and call it a desktop, or weaken the first-frame requirement. The syscall/ELF fault-map instrumentation can remain as diagnostics but must not be treated as the cause of this boot failure without new trap evidence.
