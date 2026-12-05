@@ -1323,3 +1323,25 @@
 2. Determine why PID 1 dies after that syscall: check whether `aweui` legitimately opens sockets, whether the kernel config enables the syscall, and what init prints before exiting with status 1.
 3. Do not change kernel or CPU configuration before the disassembly identifies the enclosing function.
 4. Keep this PR stacked on PR #78 and draft until BIOS and UEFI boot checks pass.
+
+
+## 2026-12-05 run 13 — Correct the syscall fault-map fixture offset
+
+### Exact-head CI failure inspected
+- PR #79 head `32b28295300f3c8c38892e3839bcf481188ff9da` was tested by Userland Validation run [#47355235057](https://github.com/ARARAT33/AWEOS/actions/runs/47355235057) and image/boot run [#47355234821](https://github.com/ARARAT33/AWEOS/actions/runs/47355234821).
+- Both jobs stopped in `make test-shell` before repository-boundary, release-build, image-build, or QEMU boot steps. The failing test was `scripts/test-map-user-fault-bytes.sh`; the mapper itself correctly decoded syscall 288 and found the fixture bytes at file offset `0xa`, but the regression expected `0x8`.
+- The fixture ELF prefix is 10 bytes (`\\x7fELF\\x00\\x00\\x01\\x00\\x00\\x00`), so offset `0xa` is the correct byte position. This is a test expectation error, not evidence of a mapper or kernel regression.
+
+### Change on `fix/rootfs-host-isa-baseline-20261204`
+- Corrected the syscall-attributed match assertion from offset `0x8` to `0xa` in `scripts/test-map-user-fault-bytes.sh`.
+- The mapper, kernel, rootfs, runtime ISA policy, and boot logic are unchanged. No files under `/linux` are modified.
+
+### Validation status
+- GitHub Actions logs confirmed the mapper emitted `signature=48 3d 00 f0 ff ff 77 2c (len=8) syscall=288` and matched the synthetic ELF at `offset=0xa`; the old assertion alone caused the failure.
+- The corrected test has not yet been run by a new Actions attempt. Userland and image/boot workflows must rerun on the updated PR head; no test pass or boot success is claimed for this correction yet.
+
+### Next priorities
+1. Verify `make test-shell` passes on the corrected PR #79 head and confirm the mapper regression completes.
+2. If shell tests pass, inspect the next image build and BIOS/UEFI logs to continue diagnosing the post-`accept4` libc fault; do not alter kernel syscall behavior without confirming the actual trap and syscall result.
+3. Keep PRs #78 and #79 draft/unmerged until the full BIOS/UEFI boot checks and AYUI first-frame readiness pass.
+4. Separately keep PR #80 draft until the next scheduled Linux sync completes the corrected index-tree and outside-`/linux` checks.
