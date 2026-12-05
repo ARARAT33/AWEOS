@@ -1269,3 +1269,91 @@
 - `48e7b0b` — persist fault-byte mapper results within the annotation cap and widen disk headroom.
 - `f98ea90` — keep the no-match fault-map grep off pipefail and correct the readiness fixture signature bytes.
 - PR #78 body updated with the run-2 evidence and change list. Exact-head Userland Validation and image/boot workflows on head `f98ea90` are pending; no boot or compositor success is claimed.
+
+
+## 2026-12-04 run 11 — Prevent amd64v3 host libraries from entering the x86-64 baseline rootfs
+
+### Exact-head evidence inspected
+- Continued from PR #78 head `a87b288ca4d8c1adbcb66ecee8fcb28ea326957e` and inspected its exact-head image/boot run [#47127761592](https://github.com/ARARAT33/AWEOS/actions/runs/47127761592).
+- The run passed Rust workspace tests, shell/rootfs regressions, disk-headroom checks, image creation, and the post-build `/linux` integrity check. Both BIOS and UEFI then failed after the rootfs hand-off because PID 1 (`aweui`) raised `SIGILL`.
+- Both firmware logs report the same VEX instruction bytes at userspace RIP: `c5 f9 ef c0 c5 fe 7f 44 ...`. The fault-byte map matched those bytes in the copied `ld-linux-x86-64.so.2`, `libc.so.6`, and `libxkbcommon.so.0` files.
+- Source inspection confirmed that `scripts/build-rootfs.sh::copy_runtime_deps` copies the host's `ldd` dependencies and ELF interpreter into the target rootfs. The Rust executable ISA check did not validate the ISA baseline of those copied host libraries.
+- The image workflow used `ubuntu-latest`. GitHub migrated that label to Ubuntu 26.04 during October–November 2026; the Ubuntu 26.04 runner image uses the `amd64v3` APT architecture variant. That variant can install AVX/AVX2-enabled libraries even when AWEOS compiles its own binaries for `x86-64` baseline. References: [GitHub runner migration notice](https://github.blog/changelog/2026-09-17-ubuntu-26-generally-available-and-latest-migration/), [runner-image amd64v3 issue](https://github.com/actions/runner-images/issues/15409), and [Ubuntu architecture variants](https://ubuntu.com/project/docs/how-ubuntu-is-made/concepts/supported-architectures/).
+- The public artifact annotations decode the visible sequence as `vpxor` followed by two `vmovdqu` stores, consistent with AVX use in the loader. The artifact archive itself returned HTTP 401 anonymously, so ELF build IDs and GNU property notes were not independently inspected; the diagnosis is based on the public fault annotations, the host-library copy path, and the runner's amd64v3 configuration.
+
+### Changes on `fix/rootfs-host-isa-baseline-20261204`
+- Pinned the x86-64 image/boot workflow and userland validation workflow to `ubuntu-24.04`, avoiding the runner's newer amd64v3 package variant.
+- Added `scripts/verify-host-runtime-baseline.sh`. It rejects installed dpkg packages tagged `amd64v2`, `amd64v3`, or `amd64v4`, and rejects host dynamic-loader/libc GNU property notes that require x86-64-v2 or newer.
+- Added a CI preflight step and invoked the same guard from `scripts/build-rootfs.sh` before either the minimal or GNOME rootfs path. This prevents accidental copying of a non-baseline host runtime in local image builds too.
+- Added `scripts/test-host-runtime-baseline.sh` and wired it into `make test-shell`. Fixtures cover a valid baseline host, an amd64v3 package variant, a v3 ELF ISA property, a missing runtime ELF, and a readelf inspection failure.
+- No files under `/linux` were modified. No existing branch, commit, or pull request was deleted or force-updated.
+
+### Validation status
+- Local fixture regression: **PASS (5/5 cases)**.
+- `bash -n` for the new verifier and regression script: **PASS**.
+- Exact-head Userland Validation run [#47268526876](https://github.com/ARARAT33/AWEOS/actions/runs/47268526876): **PASS**. The log confirms all five host-runtime fixtures passed, and all 12 release userland binaries passed the x86-64 baseline scanner.
+- Exact-head image/boot run [#47268526854](https://github.com/ARARAT33/AWEOS/actions/runs/47268526854): the Ubuntu 24.04 host-runtime preflight, Limine host utility build, and pre-build `/linux` integrity check passed. The full image build is still running; BIOS and UEFI boot tests have not started. No new boot or AYUI first-frame success is claimed.
+
+### Remaining issues and next priorities
+1. Inspect the exact-head CI runs on the pinned Ubuntu 24.04 runner; confirm the host-runtime guard passes before the kernel/image build.
+2. Confirm the new BIOS and UEFI runs no longer fault in the copied dynamic loader or shared libraries and both reach the AYUI first-frame marker. Do not relax the boot readiness assertion.
+3. If the fault persists, inspect the new fault map and identify the exact ELF and instruction before changing CPU flags or the kernel.
+4. Keep this fix stacked on PR #78 and keep the stack draft/unmerged until both boot paths pass.
+5. After the boot baseline is stable, return to the still-open AYUI IPC, package-signing, and Network Platform integration work recorded in earlier entries.
+## 2026-12-04 run 12 — Baseline fix confirmed in CI; fault moved to a libc syscall path
+
+### Exact-head CI results inspected
+- Image/boot run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174) on this branch head `077b07ec` completed the Ubuntu 24.04 host-runtime preflight and the full image build, then ran both QEMU boot checks to completion.
+- **The AVX `#UD` is gone.** Neither BIOS nor UEFI reports the previous `c5 f9 ef c0 c5 fe 7f ...` VEX fault or a SIGILL in the copied loader/libc. Pinning the runner to Ubuntu 24.04 and failing closed on amd64v2/v3/v4 host packages addressed the root cause recorded in run 11.
+- Both boot paths now fail later and identically, which is genuine boot-progress evidence: after the rootfs hand-off, PID 1 raises a userspace fault inside the copied `libc.so.6` and init dies with `exitcode=0x00000100` (exit status 1), producing `Kernel panic - not syncing: Attempted to kill init!`.
+- The fault-byte mapper attributed both BIOS and UEFI faults to the exact same location: `build/rootfs/lib/x86_64-linux-gnu/libc.so.6 offset=0xa887c signature=48 3d 00 f0 ff ff 77 2c`.
+- The visible instruction window is `... b8 20 01 00 00 0f 05 <48> 3d 00 f0 ff ff 77 2c ...`: `mov eax, 0x120` (syscall number 288 = `accept4` on x86-64), the raw `syscall` instruction, then glibc error-check bytes `cmp rax, -0x1000; ja ...`. The reported faulting RIP lands at the error check immediately after the raw syscall, so the syscall result path is the prime suspect; the exact trap mechanism is not yet proven and is not claimed.
+
+### Changes on this branch
+- `scripts/map-user-fault-bytes.sh`: when the Code: window shows the x86-64 `mov eax, imm32; syscall` prologue immediately before the marked faulting byte, decode and report the syscall number in the signature line and in the `::error::` match annotation. This makes the next identical fault name its syscall without artifact access.
+- `scripts/test-map-user-fault-bytes.sh`: added a fixture using the exact bytes observed in run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174); asserts `syscall=288` is reported with the match, that the match annotation carries the syscall attribution, and that a plain fault without the prologue does not report a syscall. Existing signature, fail-closed, and false-positive cases are preserved.
+- No kernel, rootfs payload, workflow, or AWEOS binary behavior changed; no files under `/linux` were touched.
+
+### Validation status
+- Local checks in this environment: bash syntax accepted, signature extraction and syscall-decode paths verified with a stubbed byte search; GNU `grep -aobP` is unavailable here, so the full `test-map-user-fault-bytes.sh` (including real byte matches) must run on CI, where it is wired into `make test-shell`.
+- Exact-head Userland Validation and image/boot workflows on the new head are required and pending. No boot, AYUI first-frame, or fix success is claimed.
+
+### Next run priorities
+1. Confirm the mapper regression passes on CI, then disassemble `libc.so.6` at offset `0xa887c` (Ubuntu 24.04 glibc) to identify the enclosing libc function for syscall 288.
+2. Determine why PID 1 dies after that syscall: check whether `aweui` legitimately opens sockets, whether the kernel config enables the syscall, and what init prints before exiting with status 1.
+3. Do not change kernel or CPU configuration before the disassembly identifies the enclosing function.
+4. Keep this PR stacked on PR #78 and draft until BIOS and UEFI boot checks pass.
+
+
+## 2026-12-05 run 13 — Correct the syscall fault-map fixture offset
+
+### Exact-head CI failure inspected
+- PR #79 head `32b28295300f3c8c38892e3839bcf481188ff9da` was tested by Userland Validation run [#47355235057](https://github.com/ARARAT33/AWEOS/actions/runs/47355235057) and image/boot run [#47355234821](https://github.com/ARARAT33/AWEOS/actions/runs/47355234821).
+- Both jobs stopped in `make test-shell` before repository-boundary, release-build, image-build, or QEMU boot steps. The failing test was `scripts/test-map-user-fault-bytes.sh`; the mapper itself correctly decoded syscall 288 and found the fixture bytes at file offset `0xa`, but the regression expected `0x8`.
+- The fixture ELF prefix is 10 bytes (`\\x7fELF\\x00\\x00\\x01\\x00\\x00\\x00`), so offset `0xa` is the correct byte position. This is a test expectation error, not evidence of a mapper or kernel regression.
+
+### Change on `fix/rootfs-host-isa-baseline-20261204`
+- Corrected the syscall-attributed match assertion from offset `0x8` to `0xa` in `scripts/test-map-user-fault-bytes.sh`.
+- The mapper, kernel, rootfs, runtime ISA policy, and boot logic are unchanged. No files under `/linux` are modified.
+
+### Validation status
+- GitHub Actions logs confirmed the mapper emitted `signature=48 3d 00 f0 ff ff 77 2c (len=8) syscall=288` and matched the synthetic ELF at `offset=0xa`; the old assertion alone caused the failure.
+- The corrected test has not yet been run by a new Actions attempt. Userland and image/boot workflows must rerun on the updated PR head; no test pass or boot success is claimed for this correction yet.
+
+### Next priorities
+1. Verify `make test-shell` passes on the corrected PR #79 head and confirm the mapper regression completes.
+2. If shell tests pass, inspect the next image build and BIOS/UEFI logs to continue diagnosing the post-`accept4` libc fault; do not alter kernel syscall behavior without confirming the actual trap and syscall result.
+3. Keep PRs #78 and #79 draft/unmerged until the full BIOS/UEFI boot checks and AYUI first-frame readiness pass.
+4. Separately keep PR #80 draft until the next scheduled Linux sync completes the corrected index-tree and outside-`/linux` checks.
+
+
+### 2026-12-05 diagnostic correction — The current AYUI failure is a backend-selection problem, not an accept4 fault
+
+The QEMU artifact for run [#47269214174](https://github.com/ARARAT33/AWEOS/actions/runs/47269214174) was downloaded and the BIOS and UEFI serial logs were inspected directly. This corrects the tentative interpretation in the 2026-12-04 run-12 entry:
+
+- Neither serial log contains a userspace `traps: ... general protection` or `SIGILL` record at the reported `libc.so.6` offset. The displayed user RIP is the task context captured when PID 1 exits; it is not evidence by itself that the `cmp rax, -4096` instruction faulted.
+- The register snapshot shows `ORIG_RAX=0x120` (`accept4`) and `RAX=-512` (`-ERESTARTSYS`) while the kernel call trace includes `do_accept`. That is not sufficient evidence of an unsupported or broken `accept4` syscall.
+- The actual fatal userspace message in both firmware paths is from Smithay/winit: `EventLoopCreation(... neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set.)`. `sbin/init` execs `/usr/bin/aweui` directly as PID 1, with no pre-existing X11 or Wayland display server, so the nested `backend_winit` cannot initialize and AYUI exits. The subsequent kernel panic is the expected consequence of PID 1 exiting, not proof of a kernel syscall fault.
+- Source inspection confirms `AWEUI/src/wayland.rs::run` unconditionally calls `winit::init::<GlesRenderer>()`, while `AWEUI/Cargo.toml` enables `backend_winit` only. There is no real DRM/KMS backend in this path. `AWEUI/src/renderer.rs::BackendMode::DrmKms` is only a small state wrapper and does not implement DRM output or scanout.
+
+**Corrected next engineering priority:** implement and test a real bare-metal DRM/KMS compositor backend (with udev/session/device discovery and an actual output renderer), retain winit only as an explicitly selected nested-development backend, and change the boot readiness assertion to require the real DRM backend to initialize and submit a frame. Do not add a fake headless success marker, start a hidden virtual display and call it a desktop, or weaken the first-frame requirement. The syscall/ELF fault-map instrumentation can remain as diagnostics but must not be treated as the cause of this boot failure without new trap evidence.

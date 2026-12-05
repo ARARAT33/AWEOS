@@ -56,6 +56,26 @@ if [ "$marked_index" -lt 0 ]; then
 fi
 
 count=${#hex_bytes[@]}
+
+# When the faulting instruction follows the x86-64 "mov eax, imm32; syscall"
+# prologue visible in the Code: window (b8 <imm32 LE> 0f 05), decode and report
+# the syscall number. Many glibc faults land right after a raw syscall, and the
+# syscall number is the fastest way to identify the failing libc call.
+syscall_num=""
+if [ "$marked_index" -ge 7 ]; then
+    b8=$((marked_index - 7))
+    imm0=$((b8 + 1))
+    imm1=$((b8 + 2))
+    imm2=$((b8 + 3))
+    imm3=$((b8 + 4))
+    off1=$((b8 + 5))
+    off2=$((b8 + 6))
+    if [ "${hex_bytes[$b8]}" = "b8" ] && [ "${hex_bytes[$off1]}" = "0f" ] && [ "${hex_bytes[$off2]}" = "05" ]; then
+        imm="${hex_bytes[$imm3]}${hex_bytes[$imm2]}${hex_bytes[$imm1]}${hex_bytes[$imm0]}"
+        syscall_num="$(printf '%d' "0x${imm}")"
+    fi
+fi
+
 signature=""
 fail=1
 for span in 8 6 4 2; do
@@ -76,12 +96,20 @@ for span in 8 6 4 2; do
         exit 0
     fi
 
-    echo "AWEOS FAULT MAP: signature=${sig} (len=${span})"
+    if [ -n "$syscall_num" ]; then
+        echo "AWEOS FAULT MAP: signature=${sig} (len=${span}) syscall=${syscall_num}"
+    else
+        echo "AWEOS FAULT MAP: signature=${sig} (len=${span})"
+    fi
 
     while IFS= read -r -d '' file; do
         offset="$(LC_ALL=C grep -aobP -e "${pattern}" "$file" 2>/dev/null | head -n 1 | cut -d: -f1 || true)"
         if [ -n "$offset" ] && [ "$offset" -eq "$offset" ] 2>/dev/null; then
-            echo "::error::AWEOS FAULT MAP MATCH: ${file} offset=0x$(printf '%x' "$offset") signature=${sig}"
+            if [ -n "$syscall_num" ]; then
+                echo "::error::AWEOS FAULT MAP MATCH: ${file} offset=0x$(printf '%x' "$offset") signature=${sig} syscall=${syscall_num}"
+            else
+                echo "::error::AWEOS FAULT MAP MATCH: ${file} offset=0x$(printf '%x' "$offset") signature=${sig}"
+            fi
             fail=0
         fi
     done < <(find "${elf_roots[@]}" -type f -size -20M -print0 2>/dev/null)
