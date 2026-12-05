@@ -1,0 +1,44 @@
+name: Validate x86-64 Baseline Gate
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/validate-x86-64-baseline.yml'
+      - 'scripts/check-x86-64-baseline.sh'
+      - 'scripts/test-check-x86-64-baseline.sh'
+  pull_request:
+    paths:
+      - '.github/workflows/validate-x86-64-baseline.yml'
+      - 'scripts/check-x86-64-baseline.sh'
+      - 'scripts/test-check-x86-64-baseline.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install binutils fixtures toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils gcc
+
+      - name: Run the baseline gate regression
+        run: bash ./scripts/test-check-x86-64-baseline.sh
+
+      - name: Verify the gate rejects a compiler-produced AVX2 object
+        run: |
+          set -euo pipefail
+          printf '.text\n.globl f\nf:\n\tvaddps %%ymm1, %%ymm2, %%ymm3\n\tret\n' > /tmp/avx2.s
+          cc -O0 -c -o /tmp/avx2.o /tmp/avx2.s
+          if bash ./scripts/check-x86-64-baseline.sh /tmp/avx2.o; then
+            echo "ERROR: baseline gate accepted a compiler-produced AVX2 object." >&2
+            exit 1
+          fi
+          echo "PASS: the gate rejected the compiler-produced AVX2 object."

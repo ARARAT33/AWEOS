@@ -65,3 +65,14 @@ jobs:
           for binary in             aweui aweui-installer aweui-settings aweui-control-center             aweui-file-manager aweui-terminal aweui-system-monitor             aweui-diagnostics aweui-text-editor aweui-calculator             aweui-firstboot-setup aweui-user-app-template; do
             test -x "target/release/${binary}"
           done
+
+      - name: Verify x86-64 baseline ISA
+        run: |
+          set -euo pipefail
+          bash ./scripts/check-x86-64-baseline.sh \
+            target/release/aweui target/release/aweui-installer target/release/aweui-settings \
+            target/release/aweui-control-center target/release/aweui-file-manager \
+            target/release/aweui-terminal target/release/aweui-system-monitor \
+            target/release/aweui-diagnostics target/release/aweui-text-editor \
+            target/release/aweui-calculator target/release/aweui-firstboot-setup \
+            target/release/aweui-user-app-template

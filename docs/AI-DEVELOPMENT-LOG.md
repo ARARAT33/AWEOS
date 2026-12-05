@@ -333,3 +333,29 @@
    compositor first-frame marker for desktop readiness.
 5. Keep PR #55 and this dependent PR draft/unmerged until the full boot matrix
    passes on the reconciled head.
+
+
+## 2026-12-05 run 12 — x86-64 baseline ISA gate
+
+### State inspected
+- Repository: `ARARAT33/AWEOS`; master head `d4d300545558d660abb2127d297d3a00ef017dae`.
+- PR #80 (`fix/linux-sync-index-tree-20261204`) remains draft with focused CI passes (runs [#47268847035](https://github.com/ARARAT33/AWEOS/actions/runs/47268847035) and [#47268858704](https://github.com/ARARAT33/AWEOS/actions/runs/47268858704)); the next scheduled Linux sync run has not completed, and this environment cannot dispatch workflows.
+- The dominant recurring failure class across PRs #56, #63, #67, #68, #69, #70, #75 and #79 is non-baseline x86-64 instructions (AVX2/BMI and similar) leaking into built ELF artifacts through LLVM runtime dispatch or toolchain defaults. Each occurrence was fixed ad hoc; nothing scans built binaries.
+- This connector-only run has no local clone, binutils, or QEMU, so the change is authored with its own self-contained regression that CI executes.
+
+### Changes on `ci/x86-64-baseline-gate-20261205`
+- `scripts/check-x86-64-baseline.sh`: new fail-closed scanner that disassembles ELF files with `objdump -d --no-show-raw-insn` and rejects every VEX/EVEX mnemonic plus BMI/BMI2, POPCNT, LZCNT, TZCNT, CRC32, AES-NI, SHA-NI, PCLMULQDQ and MOVBE. Missing files, non-ELF inputs, and a missing objdump are errors, never passes. Documented scope: SSE3/SSSE3/SSE4 mnemonics are not rejected yet.
+- `scripts/test-check-x86-64-baseline.sh`: assembles real fixtures (baseline-only, VEX `vzeroupper`, POPCNT) and requires pass on the clean object, rejection with the mnemonic named on both bad objects, and fail-closed behavior for a missing file, a non-ELF input, and a PATH without objdump. Skips honestly when binutils is absent.
+- `Makefile`: the regression runs in `make test-shell`; new `baseline-check` target scans the twelve release Rust binaries and fails closed when they are missing.
+- `.github/workflows/validate-x86-64-baseline.yml`: dedicated PR workflow running the regression and a compiler-produced AVX2 rejection case.
+- `.github/workflows/validate-userland.yml`: new step scanning the twelve built release binaries with the gate after the existing binary verification.
+- No files under `/linux` were modified. No installer, disk, partitioning, or boot behavior changed.
+
+### Validation status
+- Local syntax checking was not possible in this environment (no binutils, no working `bash -n`); no pass is claimed from this run.
+- CI must confirm: the dedicated gate workflow (real fixtures + compiled AVX2 rejection) and the userland validation run including the new binary scan. If the userland scan exposes real baseline violations on master, the workflow fails by design and the offending binary must be fixed, not the gate weakened.
+
+### Next priorities
+1. Inspect this PR's gate workflow and userland validation results; treat any userland scan failure as the real violation list for the next run.
+2. Await the scheduled Linux sync workflow and PR #80's merge path; keep the sync fix draft until the actual sync run completes.
+3. If the gate holds, extend coverage to SSE3/SSSE3/SSE4 mnemonics with new fixtures and wire the gate into the full image build workflow after rootfs assembly.
