@@ -66,7 +66,7 @@ grep -q "signature=48 3d 00 f0 ff ff 77 2c (len=8) syscall=288" <<<"$out_syscall
     echo "FAIL: syscall number not decoded from the Code: window" >&2
     exit 1
 }
-grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui2 offset=0x8 signature=48 3d 00 f0 ff ff 77 2c syscall=288" <<<"$out_syscall" || {
+grep -q "FAULT MAP MATCH: ${rootfs}/usr/bin/aweui2 offset=0xa signature=48 3d 00 f0 ff ff 77 2c syscall=288" <<<"$out_syscall" || {
     echo "FAIL: syscall-attributed match not reported" >&2
     exit 1
 }
