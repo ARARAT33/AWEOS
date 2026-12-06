@@ -11,6 +11,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CHECK="$SCRIPT_DIR/check-x86-64-baseline.sh"
+BASH_BIN="$(command -v bash)"
 TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/aweos-baseline-gate-test.XXXXXX")"
 trap 'rm -rf -- "$TEMP_ROOT"' EXIT
 
@@ -87,8 +88,10 @@ if bash "$CHECK" "$TEMP_ROOT/plain.txt" > "$TEMP_ROOT/plain.out" 2>&1; then
     exit 1
 fi
 
-# 6. Without objdump in PATH the gate must fail closed, not pass silently.
-if env PATH="/nonexistent-aweos-baseline-gate" bash "$CHECK" "$TEMP_ROOT/clean.o" \
+# 6. Remove objdump from PATH while invoking Bash by its resolved absolute path.
+# Calling "bash" through env's restricted PATH would only test command lookup
+# for Bash, not the scanner's fail-closed behavior for a missing objdump.
+if env PATH="/nonexistent-aweos-baseline-gate" "$BASH_BIN" "$CHECK" "$TEMP_ROOT/clean.o" \
     > "$TEMP_ROOT/no-objdump.out" 2>&1; then
     echo "ERROR: baseline gate passed without objdump available." >&2
     exit 1
