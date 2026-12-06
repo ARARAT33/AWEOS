@@ -385,3 +385,8 @@
 2. Keep PR #81 draft until its dedicated, userland, and full image workflows complete successfully.
 3. Re-run/observe the scheduled Linux sync after PR #80's index-tree fix; keep it separate from the baseline-gate change.
 4. Continue the boot investigation only from fresh full-image artifacts; do not infer BIOS, UEFI, or native AYUI success from shell tests.
+
+
+### CI update — 2026-12-06
+- Latest-head dedicated baseline workflow [#47608165320](https://github.com/ARARAT33/AWEOS/actions/runs/47608165320) completed successfully on PR head `c1fa20bae3d58c61fcc8c5b446f38d4a8592d448`. This confirms the corrected fail-closed regression and compiler-produced AVX2 rejection step pass on the current PR head.
+- The latest-head Userland Validation [#47608165367](https://github.com/ARARAT33/AWEOS/actions/runs/47608165367) and full image/boot workflow [#47608165322](https://github.com/ARARAT33/AWEOS/actions/runs/47608165322) were still running when this update was written. No release-binary ISA result, image build, BIOS/UEFI boot, or AYUI readiness result is claimed yet.
