@@ -390,3 +390,21 @@
 ### CI update — 2026-12-06
 - Latest-head dedicated baseline workflow [#47608165320](https://github.com/ARARAT33/AWEOS/actions/runs/47608165320) completed successfully on PR head `c1fa20bae3d58c61fcc8c5b446f38d4a8592d448`. This confirms the corrected fail-closed regression and compiler-produced AVX2 rejection step pass on the current PR head.
 - The latest-head Userland Validation [#47608165367](https://github.com/ARARAT33/AWEOS/actions/runs/47608165367) and full image/boot workflow [#47608165322](https://github.com/ARARAT33/AWEOS/actions/runs/47608165322) were still running when this update was written. No release-binary ISA result, image build, BIOS/UEFI boot, or AYUI readiness result is claimed yet.
+
+
+### Architecture audit observations for the next development cycle
+
+- The active release path is the Rust workspace: the Makefile builds the AWEUI Rust crate and twelve Rust application binaries, and `scripts/build-rootfs.sh` copies those binaries into the rootfs before `/sbin/init` launches `/usr/bin/aweui`.
+- The repository also contains a parallel legacy C tree under `src/` (`gui`, `aosin`, `installer`, `updater`, `wlin`, and core libraries). Those C sources are not members of the current Cargo workspace, and the normal Makefile build has no corresponding C build targets. The README currently describes several of these C components as active product features; that status must be reconciled against the actual build path rather than assumed.
+- Confirmed AOSIN blocker in `src/aosin/aosin_core.c`: package creation ignores `payload_dir`, writes a fixed 1,024-byte 0xAA placeholder payload, and records the SHA-256 of an empty input. Inspection checks only the magic field; installation writes package metadata without extracting or authenticating payload contents. `src/aosin/tests/test_aosin.c` currently treats this placeholder behavior as a successful package lifecycle. This is not a usable or secure package manager and must be disabled/fail-closed or replaced with a real versioned, bounded, hash-verified and signed format before it is advertised as functional.
+- The current Rust Control Center's network check only looks for `eth0`/`wlan0` and sends a local IPC request; the Settings application mostly prints a list of planned modules and exposes a configuration query. These are not evidence of a working Network Manager, service discovery, or remote-device platform.
+- A rootfs sizing inconsistency needs investigation: `scripts/build-rootfs.sh` creates a 512 MiB image by default, while the Makefile's later `finalize-rootfs` target deletes and recreates `rootfs.img` with a hard-coded 128 MiB allocation. The README instead describes a 4 GiB default and an `AWEOS_ROOTFS_SIZE_MB` override, which the inspected script does not consume. Do not change image sizing until the intended source of truth and capacity requirements are reconciled.
+- The current Makefile configures and builds only `x86_64_defconfig` and `arch/x86/boot/bzImage`. Additional Limine EFI assets for ARM64, RISC-V, LoongArch, and IA32 do not establish kernel, rootfs, installer, or boot support for those architectures.
+- The Linux kernel tree remains a vendored upstream tree and is treated as read-only; AWEOS configuration/build outputs belong outside `/linux`.
+
+### Revised technical priorities
+1. Finish the current baseline-gate PR checks without weakening the x86-64 ISA policy.
+2. Reconcile rootfs image sizing and make the documented size override match the actual build path; add a regression that proves the final image capacity is the requested value.
+3. Disable or replace the fake AOSIN package lifecycle and add real payload-integrity, malformed-package, traversal, and signature tests before enabling installs.
+4. Reconcile README claims with the Rust release path and mark legacy C modules as unintegrated until they are actually built and tested.
+5. Continue the native AYUI boot work only with real BIOS/UEFI QEMU logs and first-frame evidence; separately design the missing network services instead of presenting CLI status checks as network management.
