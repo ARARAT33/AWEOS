@@ -117,6 +117,12 @@ test_boot() {
     if grep -q "AWEOS RECOVERY SHELL READY" "${logfile}"; then
         echo "FAIL: a boot/session failure transferred control to the recovery console in ${mode} mode." >&2
         grep -E "EventLoopCreation|AYUI|AWEOS session|RECOVERY" "${logfile}" | tail -n 60 >&2 || true
+        # The matching lines alone are usually not enough to attribute the
+        # session failure: the deciding error may use different wording. Print
+        # the raw serial tail immediately before the hand-off so the job log
+        # carries the context without opening the artifacts.
+        echo "--- serial tail before the recovery hand-off (${logfile}) ---" >&2
+        tail -n 40 "${logfile}" >&2 || true
         return 1
     fi
 
