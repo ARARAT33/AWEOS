@@ -19,7 +19,7 @@ SHELL_SCRIPTS := $(shell find scripts -maxdepth 1 -type f -name '*.sh' -print | 
 
 .PHONY: all build verify-linux verify-linux-readonly rust-build userland kernel rootfs \
         initramfs finalize-rootfs iso disk-image image check test test-rust test-shell test-qemu \
-        validate-rootfs verify-artifacts clean
+        validate-rootfs baseline-check verify-artifacts clean
 
 all: build
 
@@ -48,6 +48,13 @@ kernel: verify-linux
 rootfs: rust-build
 	@AWEOS_DESKTOP=${AWEOS_DESKTOP:-ayui} ./scripts/build-rootfs.sh $(BUILD_DIR)
 	@bash ./scripts/validate-rootfs-layout.sh $(BUILD_DIR)
+
+baseline-check:
+	@set -euo pipefail; \
+	for binary in $(RUST_BINS); do \
+		test -x "target/release/$binary" || { echo "ERROR: baseline-check: missing target/release/$binary; run make rust-build first." >&2; exit 2; }; \
+	done; \
+	bash ./scripts/check-x86-64-baseline.sh $(RUST_BINS:%=target/release/%)
 
 validate-rootfs:
 	@bash ./scripts/validate-rootfs-layout.sh $(BUILD_DIR)
@@ -100,6 +107,7 @@ test-shell:
 	@bash ./scripts/test-rootfs-layout-validator.sh
 	@bash ./scripts/test-qemu-runner-invocation.sh
 	@bash ./scripts/test-qemu-boot-readiness.sh
+	@bash ./scripts/test-check-x86-64-baseline.sh
 	@bash ./scripts/test-kernel-config-requirements.sh
 
 test-qemu: iso

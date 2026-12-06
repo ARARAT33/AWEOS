@@ -333,3 +333,78 @@
    compositor first-frame marker for desktop readiness.
 5. Keep PR #55 and this dependent PR draft/unmerged until the full boot matrix
    passes on the reconciled head.
+
+
+## 2026-12-05 run 12 — x86-64 baseline ISA gate
+
+### State inspected
+- Repository: `ARARAT33/AWEOS`; master head `d4d300545558d660abb2127d297d3a00ef017dae`.
+- PR #80 (`fix/linux-sync-index-tree-20261204`) remains draft with focused CI passes (runs [#47268847035](https://github.com/ARARAT33/AWEOS/actions/runs/47268847035) and [#47268858704](https://github.com/ARARAT33/AWEOS/actions/runs/47268858704)); the next scheduled Linux sync run has not completed, and this environment cannot dispatch workflows.
+- The dominant recurring failure class across PRs #56, #63, #67, #68, #69, #70, #75 and #79 is non-baseline x86-64 instructions (AVX2/BMI and similar) leaking into built ELF artifacts through LLVM runtime dispatch or toolchain defaults. Each occurrence was fixed ad hoc; nothing scans built binaries.
+- This connector-only run has no local clone, binutils, or QEMU, so the change is authored with its own self-contained regression that CI executes.
+
+### Changes on `ci/x86-64-baseline-gate-20261205`
+- `scripts/check-x86-64-baseline.sh`: new fail-closed scanner that disassembles ELF files with `objdump -d --no-show-raw-insn` and rejects every VEX/EVEX mnemonic plus BMI/BMI2, POPCNT, LZCNT, TZCNT, CRC32, AES-NI, SHA-NI, PCLMULQDQ and MOVBE. Missing files, non-ELF inputs, and a missing objdump are errors, never passes. Documented scope: SSE3/SSSE3/SSE4 mnemonics are not rejected yet.
+- `scripts/test-check-x86-64-baseline.sh`: assembles real fixtures (baseline-only, VEX `vzeroupper`, POPCNT) and requires pass on the clean object, rejection with the mnemonic named on both bad objects, and fail-closed behavior for a missing file, a non-ELF input, and a PATH without objdump. Skips honestly when binutils is absent.
+- `Makefile`: the regression runs in `make test-shell`; new `baseline-check` target scans the twelve release Rust binaries and fails closed when they are missing.
+- `.github/workflows/validate-x86-64-baseline.yml`: dedicated PR workflow running the regression and a compiler-produced AVX2 rejection case.
+- `.github/workflows/validate-userland.yml`: new step scanning the twelve built release binaries with the gate after the existing binary verification.
+- No files under `/linux` were modified. No installer, disk, partitioning, or boot behavior changed.
+
+### Validation status
+- Local syntax checking was not possible in this environment (no binutils, no working `bash -n`); no pass is claimed from this run.
+- CI must confirm: the dedicated gate workflow (real fixtures + compiled AVX2 rejection) and the userland validation run including the new binary scan. If the userland scan exposes real baseline violations on master, the workflow fails by design and the offending binary must be fixed, not the gate weakened.
+
+### Next priorities
+1. Inspect this PR's gate workflow and userland validation results; treat any userland scan failure as the real violation list for the next run.
+2. Await the scheduled Linux sync workflow and PR #80's merge path; keep the sync fix draft until the actual sync run completes.
+3. If the gate holds, extend coverage to SSE3/SSSE3/SSE4 mnemonics with new fixtures and wire the gate into the full image build workflow after rootfs assembly.
+
+
+## 2026-12-06 run 13 — Repair the x86-64 baseline regression harness
+
+### State inspected
+- Master remains at `d4d300545558d660abb2127d297d3a00ef017dae`; the latest scheduled Safe Branch Integration run `#47606123391` completed successfully, but did not advance master.
+- PR #81 (`ci/x86-64-baseline-gate-20261205`) is still an open draft. Its dedicated baseline workflow `#47529717776`, userland workflow `#47529710919`, and image workflow `#47529710921` all failed before the new binary scan or image build could run.
+- The exact failure was in test case 6 of `scripts/test-check-x86-64-baseline.sh`: `env PATH=/nonexistent... bash ...` caused `env` itself to fail with `bash: No such file or directory`. The scanner was never invoked, so this was a regression-harness bug, not evidence of an ISA violation.
+- The full image workflow had already passed Rust workspace tests and earlier shell safety checks; it stopped at `make test-shell`, so no image or BIOS/UEFI boot result was produced by that run.
+- The scheduled Linux sync workflow `#47518553785` independently failed at the old `git rev-parse :linux` index lookup. PR #80 contains the focused index-tree correction and has two reported passing focused runs, but remains a draft pending the next real scheduled sync.
+
+### Changes on `ci/x86-64-baseline-gate-20261205`
+- Updated `scripts/test-check-x86-64-baseline.sh` to resolve Bash to an absolute executable path before restricting `PATH`. The missing-objdump case now runs the scanner with only `objdump` absent, rather than failing to locate Bash itself.
+- Added an explanatory comment so the test protects the intended behavior and does not regress to testing the wrong command lookup.
+- No kernel, bootloader, installer, package, or `/linux` files were changed.
+
+### Validation status
+- Reproduced the original test locally and confirmed the failure was caused by `env` being unable to locate Bash in the intentionally empty PATH.
+- Ran the corrected fixture sequence with GNU `as` and `objdump`: baseline-only object accepted; VEX `vzeroupper` and POPCNT objects rejected with the offending mnemonic; missing and non-ELF inputs rejected; missing-objdump case reached the scanner and reported the required error. Result: PASS.
+- These are local regression-harness checks, not GitHub Actions results. The earlier CI runs remain failed; fresh Actions runs on the updated PR head are required before claiming CI success.
+
+### Next priorities
+1. Review fresh PR #81 Actions results. If the gate regression passes but the release-binary scan finds real unsupported instructions, fix the responsible build/runtime artifacts; do not weaken the gate.
+2. Keep PR #81 draft until its dedicated, userland, and full image workflows complete successfully.
+3. Re-run/observe the scheduled Linux sync after PR #80's index-tree fix; keep it separate from the baseline-gate change.
+4. Continue the boot investigation only from fresh full-image artifacts; do not infer BIOS, UEFI, or native AYUI success from shell tests.
+
+
+### CI update — 2026-12-06
+- Latest-head dedicated baseline workflow [#47608165320](https://github.com/ARARAT33/AWEOS/actions/runs/47608165320) completed successfully on PR head `c1fa20bae3d58c61fcc8c5b446f38d4a8592d448`. This confirms the corrected fail-closed regression and compiler-produced AVX2 rejection step pass on the current PR head.
+- The latest-head Userland Validation [#47608165367](https://github.com/ARARAT33/AWEOS/actions/runs/47608165367) and full image/boot workflow [#47608165322](https://github.com/ARARAT33/AWEOS/actions/runs/47608165322) were still running when this update was written. No release-binary ISA result, image build, BIOS/UEFI boot, or AYUI readiness result is claimed yet.
+
+
+### Architecture audit observations for the next development cycle
+
+- The active release path is the Rust workspace: the Makefile builds the AWEUI Rust crate and twelve Rust application binaries, and `scripts/build-rootfs.sh` copies those binaries into the rootfs before `/sbin/init` launches `/usr/bin/aweui`.
+- The repository also contains a parallel legacy C tree under `src/` (`gui`, `aosin`, `installer`, `updater`, `wlin`, and core libraries). Those C sources are not members of the current Cargo workspace, and the normal Makefile build has no corresponding C build targets. The README currently describes several of these C components as active product features; that status must be reconciled against the actual build path rather than assumed.
+- Confirmed AOSIN blocker in `src/aosin/aosin_core.c`: package creation ignores `payload_dir`, writes a fixed 1,024-byte 0xAA placeholder payload, and records the SHA-256 of an empty input. Inspection checks only the magic field; installation writes package metadata without extracting or authenticating payload contents. `src/aosin/tests/test_aosin.c` currently treats this placeholder behavior as a successful package lifecycle. This is not a usable or secure package manager and must be disabled/fail-closed or replaced with a real versioned, bounded, hash-verified and signed format before it is advertised as functional.
+- The current Rust Control Center's network check only looks for `eth0`/`wlan0` and sends a local IPC request; the Settings application mostly prints a list of planned modules and exposes a configuration query. These are not evidence of a working Network Manager, service discovery, or remote-device platform.
+- A rootfs sizing inconsistency needs investigation: `scripts/build-rootfs.sh` creates a 512 MiB image by default, while the Makefile's later `finalize-rootfs` target deletes and recreates `rootfs.img` with a hard-coded 128 MiB allocation. The README instead describes a 4 GiB default and an `AWEOS_ROOTFS_SIZE_MB` override, which the inspected script does not consume. Do not change image sizing until the intended source of truth and capacity requirements are reconciled.
+- The current Makefile configures and builds only `x86_64_defconfig` and `arch/x86/boot/bzImage`. Additional Limine EFI assets for ARM64, RISC-V, LoongArch, and IA32 do not establish kernel, rootfs, installer, or boot support for those architectures.
+- The Linux kernel tree remains a vendored upstream tree and is treated as read-only; AWEOS configuration/build outputs belong outside `/linux`.
+
+### Revised technical priorities
+1. Finish the current baseline-gate PR checks without weakening the x86-64 ISA policy.
+2. Reconcile rootfs image sizing and make the documented size override match the actual build path; add a regression that proves the final image capacity is the requested value.
+3. Disable or replace the fake AOSIN package lifecycle and add real payload-integrity, malformed-package, traversal, and signature tests before enabling installs.
+4. Reconcile README claims with the Rust release path and mark legacy C modules as unintegrated until they are actually built and tested.
+5. Continue the native AYUI boot work only with real BIOS/UEFI QEMU logs and first-frame evidence; separately design the missing network services instead of presenting CLI status checks as network management.
