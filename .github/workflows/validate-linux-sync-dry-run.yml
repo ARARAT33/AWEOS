@@ -68,4 +68,5 @@ jobs:
           # Do not lint imported upstream kernel files: Linux intentionally carries
           # whitespace/style fixtures that git diff --check reports by design.
           echo "PASS: full-tree replacement is confined to /linux; no commit or push was performed."
-          git status --short | head -n 30
+          staged_count="$(git diff --cached --name-only | awk 'END { print NR }')"
+          echo "Verified staged /linux paths: $staged_count"
