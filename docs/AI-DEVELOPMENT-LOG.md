@@ -387,3 +387,26 @@
 - The new worktree replacement fixture then failed because the helper invoked `scripts/verify-index-subtree.sh` relative to the disposable fixture repository, not relative to the helper's own checkout.
 - Updated the helper to resolve its own script directory before changing into the Git root, then invoke the verifier by that absolute script path. This preserves normal workflow behavior and makes the isolated fixture self-contained.
 - The earlier runs are failures, not passes. A fresh exact-head Userland Validation run is required after this correction.
+
+## 2026-12-07 run 11 — Exercise the Linux sync replacement on the full upstream tree
+
+### Evidence inspected
+- Master is still at `d4d300545558d660abb2127d297d3a00ef017dae`. Scheduled Linux sync run [#47647841240](https://github.com/ARARAT33/AWEOS/actions/runs/47647841240) fetched upstream, passed the clean-worktree check, and detected a changed `/linux` tree, but failed during `git read-tree --prefix=linux/ -u linux-upstream/master` with `fatal: path 'linux' exists on disk, but not in the index`. No commit or push occurred.
+- PR #59 already contains the guarded `replace-linux-worktree.sh` helper and a fixture for ignored generated files. Its exact-head Userland Validation run [#44237948323](https://github.com/ARARAT33/AWEOS/actions/runs/44237948323) passed. The independent full-image run failed later in the BIOS QEMU boot check; that does not establish a Linux-sync failure.
+- PR #80 only changes index-tree verification. The observed failure occurs earlier, inside `git read-tree`, so that narrower fix does not replace the scoped worktree cleanup already implemented in PR #59. Both existing branches and PRs are preserved.
+
+### Changes on `fix/linux-sync-worktree-cleanup-20261118` (PR #59)
+- Added `.github/workflows/validate-linux-sync-dry-run.yml`. On relevant pull-request changes it fetches the real upstream Linux tree, executes the same guarded replacement helper against the full `/linux` subtree in a disposable checkout, verifies the staged tree hash, and asserts that no path outside `/linux` changes.
+- The dry-run checkout uses read-only repository permissions and `persist-credentials: false`; it never commits or pushes.
+- Reduced the scheduled sync checkout and upstream fetch to depth 1. The sync only needs the current upstream commit/tree and does not need the entire Linux history. This lowers unnecessary history transfer while preserving the exact-tree verification.
+- No kernel source files, files under `/linux`, boot behavior, installer behavior, or user data were changed.
+
+### Validation status
+- The existing fixture regressions and prior Userland Validation pass are evidence for the helper's unit-level behavior.
+- The new full-tree dry-run workflow has been added to PR #59; its GitHub Actions result is pending. No successful real upstream replacement, commit, or push is claimed.
+- No merge or force push was performed.
+
+### Remaining issues and next priorities
+1. Inspect the full-tree dry-run result. If it fails, use the exact failing command and path to harden the helper without widening cleanup beyond `/linux`.
+2. Keep PR #59 draft until the full-tree dry run passes and the scheduled/manual sync has completed safely in its own disposable workflow checkout.
+3. Continue the separate x86-64 baseline and BIOS/UEFI boot investigations; do not treat a passing Linux-sync check as OS boot readiness.
