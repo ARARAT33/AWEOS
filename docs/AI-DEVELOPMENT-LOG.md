@@ -416,3 +416,8 @@
 - The run failed only at the final `git diff --cached --check`. That command scanned the entire imported upstream Linux tree and reported intentional whitespace/style fixtures and a literal conflict-marker test fixture under `linux/`. This is not a defect in the replacement helper and is not a reason to rewrite upstream files.
 - Removed the inappropriate whole-kernel whitespace lint from the dry-run workflow. The full-tree validation continues to enforce the actual safety properties: exact upstream subtree hash, no staged or unstaged changes outside `/linux`, and unchanged AWEOS sentinel files.
 - The corrected workflow run is pending. The first run is retained as a failed validation attempt; no full-tree workflow pass is claimed yet.
+
+### Full-tree dry-run diagnostic correction — 2026-12-07
+- Before the next run, removed a `git status | head` diagnostic pipeline. With `set -o pipefail`, a large staged kernel-tree listing could cause the producer to receive SIGPIPE after the first 30 lines and falsely fail an otherwise successful dry run.
+- Replaced it with an `awk` line count that consumes the complete staged-path stream and reports the total without truncating the producer.
+- No product source or upstream kernel files were changed. The corrected full-tree workflow run is pending.
