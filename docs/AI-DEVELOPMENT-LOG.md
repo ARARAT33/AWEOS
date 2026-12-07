@@ -410,3 +410,9 @@
 1. Inspect the full-tree dry-run result. If it fails, use the exact failing command and path to harden the helper without widening cleanup beyond `/linux`.
 2. Keep PR #59 draft until the full-tree dry run passes and the scheduled/manual sync has completed safely in its own disposable workflow checkout.
 3. Continue the separate x86-64 baseline and BIOS/UEFI boot investigations; do not treat a passing Linux-sync check as OS boot readiness.
+
+### Full-tree dry-run follow-up — 2026-12-07
+- The first full-tree dry-run [#47746958362](https://github.com/ARARAT33/AWEOS/actions/runs/47746958362) successfully fetched the upstream tree, ran the scoped replacement helper, verified the staged `linux` subtree hash against `linux-upstream/master`, and passed the checks that no path outside `/linux` was staged or modified.
+- The run failed only at the final `git diff --cached --check`. That command scanned the entire imported upstream Linux tree and reported intentional whitespace/style fixtures and a literal conflict-marker test fixture under `linux/`. This is not a defect in the replacement helper and is not a reason to rewrite upstream files.
+- Removed the inappropriate whole-kernel whitespace lint from the dry-run workflow. The full-tree validation continues to enforce the actual safety properties: exact upstream subtree hash, no staged or unstaged changes outside `/linux`, and unchanged AWEOS sentinel files.
+- The corrected workflow run is pending. The first run is retained as a failed validation attempt; no full-tree workflow pass is claimed yet.
