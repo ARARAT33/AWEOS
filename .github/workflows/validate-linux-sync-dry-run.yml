@@ -1,0 +1,70 @@
+name: Validate AWEOS Linux Sync (full-tree dry run)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/aweos-linux-sync.yml'
+      - '.github/workflows/validate-linux-sync-dry-run.yml'
+      - 'scripts/replace-linux-worktree.sh'
+      - 'scripts/verify-index-subtree.sh'
+      - 'scripts/test-linux-sync-worktree-replacement.sh'
+      - 'scripts/test-linux-sync-index-tree.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-sync-dry-run-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-tree-dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout the proposed AWEOS tree
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Fetch the official Linux tree without its history
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add linux-upstream https://github.com/torvalds/linux.git
+          git fetch --depth=1 --no-tags linux-upstream master
+
+      - name: Replace and verify /linux in this disposable checkout only
+        shell: bash
+        run: |
+          set -euo pipefail
+          readme_before="$(git hash-object README.md)"
+          makefile_before="$(git hash-object Makefile)"
+
+          # Exercise the exact helper used by the scheduled workflow against
+          # the full upstream tree. This workflow never commits or pushes.
+          AWEOS_ALLOW_LINUX_REPLACEMENT=1 \
+            bash scripts/replace-linux-worktree.sh linux-upstream/master
+
+          bash scripts/verify-index-subtree.sh linux linux-upstream/master
+
+          outside="$(git diff --cached --name-only | awk '$0 !~ /^linux\//')"
+          if [[ -n "$outside" ]]; then
+            echo "ERROR: dry run staged paths outside /linux:" >&2
+            printf '%s\n' "$outside" >&2
+            exit 1
+          fi
+
+          if ! git diff --quiet HEAD -- . ':(exclude)linux/**'; then
+            echo "ERROR: dry run changed a path outside /linux." >&2
+            git diff --name-only HEAD -- . ':(exclude)linux/**' >&2
+            exit 1
+          fi
+
+          test "$readme_before" = "$(git hash-object README.md)"
+          test "$makefile_before" = "$(git hash-object Makefile)"
+          git diff --cached --check
+          echo "PASS: full-tree replacement is confined to /linux; no commit or push was performed."
+          git status --short | head -n 30
