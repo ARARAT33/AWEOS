@@ -21,7 +21,7 @@ jobs:
       - name: Checkout AWEOS
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: true
 
       - name: Configure Git
@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           git remote add linux-upstream https://github.com/torvalds/linux.git
-          git fetch --no-tags linux-upstream master
+          git fetch --depth=1 --no-tags linux-upstream master
 
       - name: Verify AWEOS repository is clean
         run: |
