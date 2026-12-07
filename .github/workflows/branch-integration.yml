@@ -26,6 +26,20 @@ jobs:
         run: |
           set -euo pipefail
 
+          repo_meta="$(gh api "repos/$GH_REPO")"
+          allow_auto_merge="$(jq -r '.allow_auto_merge // false' <<<"$repo_meta")"
+          if [[ "$allow_auto_merge" != "true" ]]; then
+            echo "::warning::Repository-level auto-merge is disabled; eligible PRs will be left open."
+            {
+              echo "## Automatic merge is disabled"
+              echo
+              echo "GitHub reports `allow_auto_merge=false` for `$GH_REPO`."
+              echo "The workflow will continue to validate existing PRs but will not attempt a merge."
+              echo "To enable this feature, an owner must turn on **Allow auto-merge** in repository Settings → General → Pull Requests."
+              echo "No PR will be merged by a direct-merge fallback."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
           # Preserve the repository's configured default branch (AWEOS uses master).
           mapfile -t branches < <(gh api --paginate "repos/$GH_REPO/branches?per_page=100" --jq '.[].name')
           # Include closed/merged PRs so an existing branch is not proposed repeatedly.
@@ -103,5 +117,13 @@ jobs:
               continue
             fi
 
-            gh pr merge "$number" --repo "$GH_REPO" --merge --auto || true
+            if [[ "$allow_auto_merge" != "true" ]]; then
+              echo "PR #$number satisfies path-specific CI, but repository auto-merge is disabled; leaving it open."
+              continue
+            fi
+
+            if ! merge_output="$(gh pr merge "$number" --repo "$GH_REPO" --merge --auto 2>&1)"; then
+              printf 'ERROR: auto-merge request failed for PR #%s:\\n%s\\n' "$number" "$merge_output" >&2
+              exit 1
+            fi
           done < <(jq -r '.[] | [.number, .headRefName, .baseRefName, (.isDraft|tostring)] | @tsv' <<<"$open_prs_json")
