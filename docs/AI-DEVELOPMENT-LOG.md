@@ -395,3 +395,26 @@
 1. Verify the workflow shell and existing branch-policy regression on the updated PR #62 head.
 2. Confirm the run summary reports the permission limitation once, without retrying every branch.
 3. Keep workflow-policy changes under manual review.
+
+## 2026-12-07 run 11 follow-up — Make disabled auto-merge explicit
+
+### Evidence inspected
+- Repository metadata currently reports `allow_auto_merge=false`.
+- The latest scheduled Safe Branch Integration run [#47743503251](https://github.com/ARARAT33/AWEOS/actions/runs/47743503251) concluded green, but its log showed repeated PR-creation failures because GitHub Actions is not permitted to create pull requests. PR #62 already contains a one-time permission warning and stops retrying after the first denial; that fix is not yet on master.
+- The integration workflow still ended each eligible path with `gh pr merge --auto || true`. With repository auto-merge disabled, a failed auto-merge request could be hidden behind a successful job conclusion. No merge is inferred from the green run.
+
+### Change on `fix/branch-integration-required-checks-20261118` (PR #62)
+- The workflow now reads the repository's `allow_auto_merge` setting before evaluating PRs.
+- When disabled, it writes a clear step-summary warning and leaves every otherwise eligible PR open. It does not fall back to an immediate merge.
+- When repository auto-merge is enabled, a failed `gh pr merge --auto` request is surfaced as a job failure instead of being ignored.
+- No branches, PRs, or commits were deleted or merged.
+
+### Validation status
+- Workflow source updated on the existing draft PR branch. Exact-head Userland Validation and workflow execution are pending.
+- The observed repository setting is a configuration limitation; this code change cannot enable it. An owner must enable **Allow auto-merge** in repository Settings → General → Pull Requests if automatic merge is desired.
+- The separate PR-creation permission also remains a repository Actions setting; PR #62's existing code reports that restriction once instead of retrying every branch.
+
+### Next priorities
+1. Inspect exact-head checks for PR #62 and verify the disabled-auto-merge summary appears without any merge attempt.
+2. Keep workflow-policy changes under manual review.
+3. Continue preserving path-specific validation and never merge a PR with missing, pending, or failing required checks.
