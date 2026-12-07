@@ -1,3 +1,4 @@
+successfully downloaded text file (SHA: 61cbe50dc5b3cfb605daba656b5a62aa3a09b5b8)
 # AWEOS AI Development Log
 
 ## 2026-11-12 — Rootfs regression and ISO-build stack integration
@@ -333,3 +334,36 @@
    compositor first-frame marker for desktop readiness.
 5. Keep PR #55 and this dependent PR draft/unmerged until the full boot matrix
    passes on the reconciled head.
+
+## 2026-12-07 run — README build-contract drift fixed with a fail-closed docs regression
+
+### State inspected
+- Repository master head: d4d300545558d660abb2127d297d3a00ef017dae (no new master commits since 2026-11-17).
+- Active work remains in open draft PRs; the most recent is PR #81 (ci/x86-64-baseline-gate-20261205, head d680abe).
+- PR #81 latest-head CI inspected via the public Actions API: dedicated baseline-gate run #47608336293 PASS; Userland Validation run #47608165367 FAIL; full image/boot run #47608165322 FAIL. Job logs were not readable from this connector-only environment, so the failing steps could not be attributed yet.
+
+### Drift found by source inspection (confirmed on master)
+- README claimed `make test` runs automated QEMU BIOS/UEFI/AYUI tests; the real `make test` target runs read-only, shell and Rust checks only. QEMU is the separate `make test-qemu` target.
+- README claimed a 4 GiB default rootfs with an `AWEOS_ROOTFS_SIZE_MB` override; `scripts/build-rootfs.sh` defaults to 512 MiB and takes the size as its second argument (`IMG_SIZE_MB`). The `AWEOS_ROOTFS_SIZE_MB` variable does not exist anywhere.
+- README documented make targets that do not exist in the Makefile: `ayui`, `aosin`, `installer`, `updater`, `wlin`, `wlin-win32`, `test-gui`, `test-ayui`, `qemu-gui`, `qemu-ayui`.
+
+### Changes on docs/build-contract-drift-20261207
+- README.md: corrected the rootfs default/override line; rewrote Build System Usage to list only real Makefile targets; documented the separate `make test-qemu`; added an explicit status note that the C desktop/AOSIN/installer/updater/wlin sources are not currently built by the Makefile and the active desktop is the Rust AWEUI/AYUI workspace.
+- scripts/test-docs-build-contract.sh (new): fail-closed regression that rejects README references to make targets missing from the Makefile, rejects the claim that `make test` runs QEMU, requires `make test-qemu` to be documented, and requires the README rootfs default to match `IMG_SIZE_MB` in build-rootfs.sh.
+- Makefile: wired the regression into `make test-shell`.
+- No files under /linux were modified. No force push, branch deletion, or merge.
+
+### Local validation
+- The regression passed against corrected fixtures and failed closed in all three negative cases (QEMU claim in `make test` docs, a nonexistent make target, a wrong rootfs default with the phantom AWEOS_ROOTFS_SIZE_MB override).
+- Real README, Makefile and build-rootfs.sh from this branch were used as inputs for the content transformations; no local kernel, ISO, or QEMU build was run in this connector-only environment.
+
+### Remaining issues
+1. Attribute the PR #81 head failures: read the Userland Validation and image/boot job logs on the Actions run pages, then fix only the proven failure.
+2. Keep the PR #77-#81 stack draft/unmerged until their exact-head userland and full image/BIOS/UEFI checks pass.
+3. Recorded critical issues remain open: AYUI IPC runs as root with an unauthenticated /tmp socket; AOSIN uses a dummy payload and hardcoded hash; a real AYUI DRM/KMS backend is still required for bare-metal desktop readiness.
+4. The network platform, device identity, and distributed services remain unimplemented; do not represent them as existing.
+
+### Next run priorities
+1. Inspect PR #81 failing job logs and fix the concrete failure with a regression test.
+2. Re-run the affected PR #81 workflows after the fix; keep the baseline gate green.
+3. Then continue the stack: DRM/KMS backend and unprivileged AYUI session per the PR #79 remaining-work list.
