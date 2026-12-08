@@ -19,10 +19,28 @@ fail() {
 [ -r "${ROOTFS_SH}" ] || fail "scripts/build-rootfs.sh not readable at ${ROOTFS_SH}"
 
 # 1. Every build target referenced in README must exist in the Makefile.
+# Make permits several aliases on one rule, for example:
+#   verify-linux verify-linux-readonly:
+# Parse every explicit target on the left-hand side instead of assuming
+# exactly one target name per rule. Ignore special dot-targets and patterns.
+make_targets="$(awk '
+    /^[[:space:]]*#/ { next }
+    /^[A-Za-z0-9_.%\/-]+([[:space:]]+[A-Za-z0-9_.%\/-]+)*:/ {
+        lhs = $0
+        sub(/:.*/, "", lhs)
+        count = split(lhs, names, /[[:space:]]+/)
+        for (i = 1; i <= count; i++) {
+            if (names[i] != "" && names[i] !~ /^\./ && names[i] !~ /%/) {
+                print names[i]
+            }
+        }
+    }
+' "\${MAKEFILE}" | sort -u)"
+
 missing=""
-for target in $(grep -oE 'make [A-Za-z][A-Za-z0-9_-]*' "${README}" | awk '{print $2}' | sort -u); do
-    if ! grep -qE "^${target}:" "${MAKEFILE}"; then
-        missing="${missing} ${target}"
+for target in $(grep -oE 'make [A-Za-z][A-Za-z0-9_-]*' "\${README}" | awk '{print $2}' | sort -u); do
+    if ! grep -Fxq -- "\${target}" <<< "\${make_targets}"; then
+        missing="\${missing} \${target}"
     fi
 done
 [ -z "${missing}" ] || fail "README documents make targets missing from the Makefile:${missing}"
