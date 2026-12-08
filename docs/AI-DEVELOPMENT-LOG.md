@@ -367,3 +367,30 @@ successfully downloaded text file (SHA: 61cbe50dc5b3cfb605daba656b5a62aa3a09b5b8
 1. Inspect PR #81 failing job logs and fix the concrete failure with a regression test.
 2. Re-run the affected PR #81 workflows after the fix; keep the baseline gate green.
 3. Then continue the stack: DRM/KMS backend and unprivileged AYUI session per the PR #79 remaining-work list.
+
+
+## 2026-12-08 run — Fix Makefile alias parsing in the documentation contract test
+
+### State and CI inspected
+- Default branch remains master at d4d300545558d660abb2127d297d3a00ef017dae; active development continues in draft PRs.
+- PR #82 (docs/build-contract-drift-20261207) was the latest open PR. Its push and pull-request runs #47840097077 / #47840274655 (image workflow) and #47840096984 / #47840274706 (userland workflow) all stopped in make test-shell.
+- The exact failing assertion was: README documents make targets missing from the Makefile: verify-linux-readonly.
+- The preceding Rust workspace test step in the image workflow passed. Image creation and BIOS/UEFI QEMU boot steps were skipped because the shell regression failed first.
+
+### Root cause
+- The Makefile intentionally declares two aliases on one rule: verify-linux verify-linux-readonly:.
+- The documentation regression searched only for lines beginning with <target>:. It therefore incorrectly treated the valid second alias as missing. This was a test-parser defect, not a missing Makefile target or a kernel/build failure.
+
+### Change on docs/build-contract-drift-20261207
+- scripts/test-docs-build-contract.sh now parses every explicit target name on the left-hand side of Makefile rules, including multi-target alias rules; it continues to ignore special dot-targets and pattern rules. Target matching is exact.
+- The README and Makefile behavior were not changed. No source under /linux was modified.
+
+### Validation
+- A local isolated fixture with the exact multi-target alias rule passed the corrected target parser.
+- The fixture's nonexistent-target negative case failed closed as expected.
+- The complete repository make test-shell, kernel build, ISO build, and QEMU boot matrix have not yet been rerun on the updated commit. The next GitHub Actions run is the authoritative validation.
+
+### Remaining issues and next priorities
+1. Confirm PR #82's new Userland Validation and x86_64 build/boot runs after this correction; do not mark the PR ready or merge it before those checks complete.
+2. If the shell suite passes, inspect the subsequent image/BIOS/UEFI results rather than assuming boot success.
+3. Continue the existing stacked PR review without changing or deleting unrelated branches. The network platform and distributed services are still not implemented; the Linux tree remains upstream source rather than a custom kernel.
