@@ -394,3 +394,30 @@ successfully downloaded text file (SHA: 61cbe50dc5b3cfb605daba656b5a62aa3a09b5b8
 1. Confirm PR #82's new Userland Validation and x86_64 build/boot runs after this correction; do not mark the PR ready or merge it before those checks complete.
 2. If the shell suite passes, inspect the subsequent image/BIOS/UEFI results rather than assuming boot success.
 3. Continue the existing stacked PR review without changing or deleting unrelated branches. The network platform and distributed services are still not implemented; the Linux tree remains upstream source rather than a custom kernel.
+
+
+### 2026-12-08 follow-up — Latest CI and architecture reality check
+
+#### PR #82 exact-head validation
+- The corrected head is 07f1f23476f68289b615ff9664cc3f85587d6132.
+- On that head, Userland Validation run #47985084697 and full image/boot run #47985084589 were still in progress at the time of this log update.
+- Both exact-head jobs had passed their shell/C regression step. The userland run had also passed Cargo metadata validation and the Rust workspace tests. Release-binary verification and image/BIOS/UEFI boot validation had not yet completed, so no overall CI pass is claimed.
+- Earlier runs on intermediate commits are intentionally retained as failures: #47985058047 failed because the first parser edit escaped shell variables literally; #47985043553 failed on the original alias-parser defect. The final 07f1 head corrects both issues.
+
+#### Previous blockers now attributed from their actual logs
+- PR #81's Userland Validation run #47608165367 passed shell/C tests, repository-boundary validation, Cargo metadata, Rust tests, and all release builds, then failed the x86-64 baseline scanner. It reported TZCNT and VEX/AVX-family instructions in the Rust release binaries. The scanner currently does not distinguish safe CPUID-guarded runtime-dispatch code from unguarded instructions; inspect symbols and feature guards before changing the gate or compiler flags.
+- PR #81's image/boot run #47608165322 successfully built the kernel, rootfs, initramfs, ISO and disk image and passed the /linux integrity checks. BIOS QEMU then failed before the rootfs init hand-off marker. Its serial log was empty; the downloaded emulator trace contained two CPU-reset snapshots followed by a triple fault, but no faulting RIP or instruction. UEFI was not reached because the BIOS test stops the runner. This is not evidence that kernel or desktop boot succeeded.
+- The scheduled Linux sync run #47834663295 failed after replacing /linux because the workflow used git rev-parse :linux, which cannot resolve a directory as a stage-0 index entry. PR #80 already contains the correct staged-tree approach (git write-tree, then resolve the linux subtree from the resulting tree object) and a focused Git-plumbing regression. Keep that existing fix in its PR stack; do not duplicate it or claim the scheduled sync has succeeded until a later scheduled run completes.
+
+#### Current architecture status confirmed from source
+- The default branch still builds an upstream Linux kernel out-of-tree and explicitly treats /linux as read-only. AWEOS is currently a Linux-based OS build, not an independently implemented kernel.
+- The Rust AWEUI compositor uses Smithay's Winit backend. The inspected path does not yet provide a DRM/KMS backend for a direct bare-metal display session; the Winit compositor first-frame marker is not proof of a complete desktop shell.
+- The minimal init creates the aweos UID 1000 account but sets DEFAULT_USER=root, creates /run/user/0, and directly execs /usr/bin/aweui from PID 1. Therefore the current AYUI session runs as root. PR #58 hardens the private IPC socket and removes raw command/power requests, but its own description correctly says that a least-privilege session split is still outstanding. Its prior userland check passed (#44237900509), while its full image/boot check failed (#44237900437).
+- The C AOSIN, installer, updater, WLIN and legacy C GUI sources under src/ are not part of the current Makefile build graph. The active build graph is the Rust AWEUI workspace. The AOSIN v2/CLI work and the device-identity core are in separate unmerged PRs (#64-#66); there is not yet a complete Network Manager, secure peer-to-peer transport, service discovery or distributed execution platform in master.
+
+#### Next priorities
+1. Finish and inspect the exact-head PR #82 Userland and image/boot runs. Keep PR #82 draft if any required check fails or remains incomplete.
+2. Diagnose the PR #81 baseline findings at symbol/function level, preserving rejection of unguarded non-baseline instructions.
+3. Capture a bounded BIOS interrupt/instruction trace that includes the first faulting vector and RIP before changing the boot path; retain strict rootfs and compositor readiness gates.
+4. Validate PR #80's staged-tree fix with a real scheduled sync run, while preserving the hard /linux-only boundary.
+5. Implement a real unprivileged AYUI session before enabling privileged IPC capabilities; then continue the DRM/KMS backend and only afterwards expand the network platform.
