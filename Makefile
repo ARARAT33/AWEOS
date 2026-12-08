@@ -1,3 +1,5 @@
+successfully downloaded text file (SHA: 247d91d36508d3614316d40d4f98b96278b55fa4)
+successfully downloaded text file (SHA: fd0f172e2500df5e659f3a9dca40c5263e8ab544)
 # AWEOS Build System
 # Canonical interface for the currently implemented AWEOS userland.
 # IMPORTANT: /linux is a vendored, strictly read-only kernel tree.
@@ -101,6 +103,7 @@ test-shell:
 	@bash ./scripts/test-qemu-runner-invocation.sh
 	@bash ./scripts/test-qemu-boot-readiness.sh
 	@bash ./scripts/test-kernel-config-requirements.sh
+	@bash ./scripts/test-docs-build-contract.sh
 
 test-qemu: iso
 	# The runner is tracked without the executable bit; invoke it through Bash.

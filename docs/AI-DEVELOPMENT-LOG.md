@@ -358,3 +358,118 @@
 1. Inspect PR #80's exact-head Userland Validation result and verify the new Git plumbing test runs in CI.
 2. Dispatch or await the next scheduled Linux sync workflow and confirm it completes the subtree verification, outside-`/linux` boundary check, and safe commit/push only when the upstream tree differs.
 3. Keep the workflow fix draft/unmerged until the isolated test and actual sync workflow both pass.
+## 2026-12-07 run — README build-contract drift fixed with a fail-closed docs regression
+
+### State inspected
+- Repository master head: d4d300545558d660abb2127d297d3a00ef017dae (no new master commits since 2026-11-17).
+- Active work remains in open draft PRs; the most recent is PR #81 (ci/x86-64-baseline-gate-20261205, head d680abe).
+- PR #81 latest-head CI inspected via the public Actions API: dedicated baseline-gate run #47608336293 PASS; Userland Validation run #47608165367 FAIL; full image/boot run #47608165322 FAIL. Job logs were not readable from this connector-only environment, so the failing steps could not be attributed yet.
+
+### Drift found by source inspection (confirmed on master)
+- README claimed `make test` runs automated QEMU BIOS/UEFI/AYUI tests; the real `make test` target runs read-only, shell and Rust checks only. QEMU is the separate `make test-qemu` target.
+- README claimed a 4 GiB default rootfs with an `AWEOS_ROOTFS_SIZE_MB` override; `scripts/build-rootfs.sh` defaults to 512 MiB and takes the size as its second argument (`IMG_SIZE_MB`). The `AWEOS_ROOTFS_SIZE_MB` variable does not exist anywhere.
+- README documented make targets that do not exist in the Makefile: `ayui`, `aosin`, `installer`, `updater`, `wlin`, `wlin-win32`, `test-gui`, `test-ayui`, `qemu-gui`, `qemu-ayui`.
+
+### Changes on docs/build-contract-drift-20261207
+- README.md: corrected the rootfs default/override line; rewrote Build System Usage to list only real Makefile targets; documented the separate `make test-qemu`; added an explicit status note that the C desktop/AOSIN/installer/updater/wlin sources are not currently built by the Makefile and the active desktop is the Rust AWEUI/AYUI workspace.
+- scripts/test-docs-build-contract.sh (new): fail-closed regression that rejects README references to make targets missing from the Makefile, rejects the claim that `make test` runs QEMU, requires `make test-qemu` to be documented, and requires the README rootfs default to match `IMG_SIZE_MB` in build-rootfs.sh.
+- Makefile: wired the regression into `make test-shell`.
+- No files under /linux were modified. No force push, branch deletion, or merge.
+
+### Local validation
+- The regression passed against corrected fixtures and failed closed in all three negative cases (QEMU claim in `make test` docs, a nonexistent make target, a wrong rootfs default with the phantom AWEOS_ROOTFS_SIZE_MB override).
+- Real README, Makefile and build-rootfs.sh from this branch were used as inputs for the content transformations; no local kernel, ISO, or QEMU build was run in this connector-only environment.
+
+### Remaining issues
+1. Attribute the PR #81 head failures: read the Userland Validation and image/boot job logs on the Actions run pages, then fix only the proven failure.
+2. Keep the PR #77-#81 stack draft/unmerged until their exact-head userland and full image/BIOS/UEFI checks pass.
+3. Recorded critical issues remain open: AYUI IPC runs as root with an unauthenticated /tmp socket; AOSIN uses a dummy payload and hardcoded hash; a real AYUI DRM/KMS backend is still required for bare-metal desktop readiness.
+4. The network platform, device identity, and distributed services remain unimplemented; do not represent them as existing.
+
+### Next run priorities
+1. Inspect PR #81 failing job logs and fix the concrete failure with a regression test.
+2. Re-run the affected PR #81 workflows after the fix; keep the baseline gate green.
+3. Then continue the stack: DRM/KMS backend and unprivileged AYUI session per the PR #79 remaining-work list.
+
+
+## 2026-12-08 run — Fix Makefile alias parsing in the documentation contract test
+
+### State and CI inspected
+- Default branch remains master at d4d300545558d660abb2127d297d3a00ef017dae; active development continues in draft PRs.
+- PR #82 (docs/build-contract-drift-20261207) was the latest open PR. Its push and pull-request runs #47840097077 / #47840274655 (image workflow) and #47840096984 / #47840274706 (userland workflow) all stopped in make test-shell.
+- The exact failing assertion was: README documents make targets missing from the Makefile: verify-linux-readonly.
+- The preceding Rust workspace test step in the image workflow passed. Image creation and BIOS/UEFI QEMU boot steps were skipped because the shell regression failed first.
+
+### Root cause
+- The Makefile intentionally declares two aliases on one rule: verify-linux verify-linux-readonly:.
+- The documentation regression searched only for lines beginning with <target>:. It therefore incorrectly treated the valid second alias as missing. This was a test-parser defect, not a missing Makefile target or a kernel/build failure.
+
+### Change on docs/build-contract-drift-20261207
+- scripts/test-docs-build-contract.sh now parses every explicit target name on the left-hand side of Makefile rules, including multi-target alias rules; it continues to ignore special dot-targets and pattern rules. Target matching is exact.
+- The README and Makefile behavior were not changed. No source under /linux was modified.
+
+### Validation
+- A local isolated fixture with the exact multi-target alias rule passed the corrected target parser.
+- The fixture's nonexistent-target negative case failed closed as expected.
+- The complete repository make test-shell, kernel build, ISO build, and QEMU boot matrix have not yet been rerun on the updated commit. The next GitHub Actions run is the authoritative validation.
+
+### Remaining issues and next priorities
+1. Confirm PR #82's new Userland Validation and x86_64 build/boot runs after this correction; do not mark the PR ready or merge it before those checks complete.
+2. If the shell suite passes, inspect the subsequent image/BIOS/UEFI results rather than assuming boot success.
+3. Continue the existing stacked PR review without changing or deleting unrelated branches. The network platform and distributed services are still not implemented; the Linux tree remains upstream source rather than a custom kernel.
+
+
+### 2026-12-08 follow-up — Latest CI and architecture reality check
+
+#### PR #82 exact-head validation
+- The corrected head is 07f1f23476f68289b615ff9664cc3f85587d6132.
+- On that head, Userland Validation run #47985084697 and full image/boot run #47985084589 were still in progress at the time of this log update.
+- Both exact-head jobs had passed their shell/C regression step. The userland run had also passed Cargo metadata validation and the Rust workspace tests. Release-binary verification and image/BIOS/UEFI boot validation had not yet completed, so no overall CI pass is claimed.
+- Earlier runs on intermediate commits are intentionally retained as failures: #47985058047 failed because the first parser edit escaped shell variables literally; #47985043553 failed on the original alias-parser defect. The final 07f1 head corrects both issues.
+
+#### Previous blockers now attributed from their actual logs
+- PR #81's Userland Validation run #47608165367 passed shell/C tests, repository-boundary validation, Cargo metadata, Rust tests, and all release builds, then failed the x86-64 baseline scanner. It reported TZCNT and VEX/AVX-family instructions in the Rust release binaries. The scanner currently does not distinguish safe CPUID-guarded runtime-dispatch code from unguarded instructions; inspect symbols and feature guards before changing the gate or compiler flags.
+- PR #81's image/boot run #47608165322 successfully built the kernel, rootfs, initramfs, ISO and disk image and passed the /linux integrity checks. BIOS QEMU then failed before the rootfs init hand-off marker. Its serial log was empty; the downloaded emulator trace contained two CPU-reset snapshots followed by a triple fault, but no faulting RIP or instruction. UEFI was not reached because the BIOS test stops the runner. This is not evidence that kernel or desktop boot succeeded.
+- The scheduled Linux sync run #47834663295 failed after replacing /linux because the workflow used git rev-parse :linux, which cannot resolve a directory as a stage-0 index entry. PR #80 already contains the correct staged-tree approach (git write-tree, then resolve the linux subtree from the resulting tree object) and a focused Git-plumbing regression. Keep that existing fix in its PR stack; do not duplicate it or claim the scheduled sync has succeeded until a later scheduled run completes.
+
+#### Current architecture status confirmed from source
+- The default branch still builds an upstream Linux kernel out-of-tree and explicitly treats /linux as read-only. AWEOS is currently a Linux-based OS build, not an independently implemented kernel.
+- The Rust AWEUI compositor uses Smithay's Winit backend. The inspected path does not yet provide a DRM/KMS backend for a direct bare-metal display session; the Winit compositor first-frame marker is not proof of a complete desktop shell.
+- The minimal init creates the aweos UID 1000 account but sets DEFAULT_USER=root, creates /run/user/0, and directly execs /usr/bin/aweui from PID 1. Therefore the current AYUI session runs as root. PR #58 hardens the private IPC socket and removes raw command/power requests, but its own description correctly says that a least-privilege session split is still outstanding. Its prior userland check passed (#44237900509), while its full image/boot check failed (#44237900437).
+- The C AOSIN, installer, updater, WLIN and legacy C GUI sources under src/ are not part of the current Makefile build graph. The active build graph is the Rust AWEUI workspace. The AOSIN v2/CLI work and the device-identity core are in separate unmerged PRs (#64-#66); there is not yet a complete Network Manager, secure peer-to-peer transport, service discovery or distributed execution platform in master.
+
+#### Next priorities
+1. Finish and inspect the exact-head PR #82 Userland and image/boot runs. Keep PR #82 draft if any required check fails or remains incomplete.
+2. Diagnose the PR #81 baseline findings at symbol/function level, preserving rejection of unguarded non-baseline instructions.
+3. Capture a bounded BIOS interrupt/instruction trace that includes the first faulting vector and RIP before changing the boot path; retain strict rootfs and compositor readiness gates.
+4. Validate PR #80's staged-tree fix with a real scheduled sync run, while preserving the hard /linux-only boundary.
+5. Implement a real unprivileged AYUI session before enabling privileged IPC capabilities; then continue the DRM/KMS backend and only afterwards expand the network platform.
+
+
+### CI status update after the architecture audit
+- Userland Validation run #47985084697 has now completed successfully on code commit 07f1f23476f68289b615ff9664cc3f85587d6132, including the shell/C regression suite, repository-boundary check, Cargo metadata, Rust workspace tests, release build and expected-binary check.
+- Full image/boot run #47985084589 was still in progress at this update, currently building AWEOS images. No kernel/ISO/BIOS/UEFI success is claimed.
+- The subsequent PR-head commit 653fadc9c8b7191507c955d1e39bb7a1518144eb changes only this development log; compare confirms no source or build-script changes after the tested code commit.
+
+
+## 2026-12-08 run 2 — Safe branch integration into master
+
+### Work done
+- Reviewed the open PR stack (#73-#82), the latest development log and GitHub Actions results before changing anything.
+- Confirmed from the Actions history that master's own "AWEOS x86_64 Build, Image and Boot Tests" workflow has been failing since 2026-11-17 (the known BIOS boot failure), so the same red result on docs-only PR #82 is inherited, not caused by its changes.
+- Merged PR #80 (fix(ci): verify Linux sync subtree from the index tree) into master after its focused Validate AWEOS Linux Sync Workflow runs and Git-plumbing regression all passed. The scheduled Linux sync run itself remains the pending final confirmation.
+- PR #82 could not merge cleanly because both it and PR #80 modified docs/AI-DEVELOPMENT-LOG.md. Rebuilt the branch content as a fresh branch off the updated master with both log histories preserved, rather than deleting or force-pushing anything.
+
+### Changed files
+- docs/AI-DEVELOPMENT-LOG.md (merged log histories, this entry appended)
+- README.md, Makefile, scripts/test-docs-build-contract.sh (carried over from PR #82 without changes)
+
+### Validation
+- No kernel, ISO or QEMU behavior changed; no files under /linux touched.
+- PR #82's latest exact-head Userland Validation run #916 passed before this re-branch; the new PR's CI must confirm the reconciled head.
+
+### Remaining issues / next priorities
+1. Diagnose the PR #81 baseline-scanner findings at symbol level (TZCNT and VEX/AVX from runtime dispatch) before weakening the gate.
+2. Capture a bounded BIOS interrupt trace with the first faulting RIP before changing the boot path.
+3. Reconcile PR #58's PID 1 recovery supervisor work with the current stack; then implement a real unprivileged AYUI session and a DRM/KMS backend.
+4. Network platform (device identity, discovery, secure transport, distributed services) is still unimplemented in master.

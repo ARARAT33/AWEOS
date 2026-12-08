@@ -1,3 +1,5 @@
+successfully downloaded text file (SHA: fa14fb2c01fee93abf914784edd207fc44ee35b8)
+successfully downloaded text file (SHA: d8aeeea5392a323d29cc928416015e9aec38abea)
 # AWEOS Architecture & Complete OS Stack Documentation
 
 > **Current default desktop:** AYUI native desktop; Ubuntu Noble GNOME is the secondary graphical environment. AWEOS supplies its own Linux kernel build, Limine boot path, native utilities and OS integration; GNOME is the actual desktop session.
@@ -14,7 +16,7 @@ AYUI/AWEUI is the primary AWEOS desktop session. GNOME is retained as the second
 
 - Default: `AWEOS_DESKTOP=ayui make image`
 - Secondary GNOME: `AWEOS_DESKTOP=gnome make image`
-- Root filesystem: 4 GiB by default; override with `AWEOS_ROOTFS_SIZE_MB`
+- Root filesystem image: 512 MiB by default; override by passing a size in MiB as the second argument to `scripts/build-rootfs.sh`
 - QEMU desktop boot tests: 2 GiB RAM
 - CI verifies that `/linux` is unchanged before and after the build/test pipeline.
 
@@ -100,15 +102,16 @@ Native AWEOS package management system supporting three formal format specificat
 
 ## Build System Usage
 
-- `make` or `make build`: Verify `/linux` immutability, build kernel out-of-tree, core libraries, AYUI GUI, AOSIN, installer, updater, WLIN (Linux & Win32), rootfs, initramfs, ISO (`build/AWEOS-x86_64.iso`), and raw disk image (`build/AWEOS-x86_64-disk.img`).
-- `make ayui`: Build `aweos-ayui` desktop session executable.
-- `make aosin`: Build `aosin` package management binary.
-- `make installer`: Build `aweos-installer` standalone installer binary.
-- `make updater`: Build `aweos-update` OS system updater binary.
-- `make wlin`: Build `wlin` Linux migration binary.
-- `make wlin-win32`: Build `wlin.exe` Windows MinGW migration binary.
-- `make verify-linux-readonly`: Execute read-only integrity check on `/linux`.
-- `make test`: Run automated QEMU BIOS, UEFI, and AYUI GUI verification tests.
-- `make test-gui` / `make test-ayui`: Run automated QEMU AYUI GUI boot marker test and QMP screenshot capture (`build/ayui-screenshot.png`).
-- `make qemu-gui` / `make qemu-ayui`: Launch interactive QEMU graphical desktop boot mode.
-- `make clean`: Clean build artifacts in `build/`.
+The Makefile is the canonical build contract. The following targets exist in the current Makefile:
+
+- `make` or `make build`: verify `/linux` immutability, build the Rust userland (release), configure and build the kernel out-of-tree, build the rootfs, initramfs, finalize the rootfs image, assemble the ISO (`build/AWEOS-x86_64.iso`) and raw disk image (`build/AWEOS-x86_64-disk.img`), and verify all artifacts.
+- `make userland`: build the twelve Rust release binaries into `build/`.
+- `make kernel`: out-of-tree Linux kernel build.
+- `make rootfs` / `make validate-rootfs`: build and validate the BusyBox + Rust userland root filesystem.
+- `make iso`, `make disk-image`, `make image`: assemble the bootable ISO, the raw disk image, or both.
+- `make check`: `cargo fmt --check` and `cargo check --workspace --all-targets`.
+- `make test`: verify `/linux` read-only, run the shell/C regression suite (`make test-shell`) and Rust workspace tests (`make test-rust`).
+- `make test-qemu`: build the ISO and run QEMU BIOS/UEFI boot tests that require the rootfs hand-off and AYUI compositor readiness markers.
+- `make verify-linux-readonly`, `make verify-artifacts`, `make clean`.
+
+**Status note:** the C desktop, AOSIN package system, installer, updater and wlin sources under `src/` are described above but are not currently built by any Makefile target; the active graphical stack is the Rust AWEUI/AYUI workspace. Integration of these components is tracked in `docs/AI-DEVELOPMENT-LOG.md`.
