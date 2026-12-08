@@ -1,0 +1,23 @@
+name: Validate AWEOS Linux Sync Workflow
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/aweos-linux-sync.yml'
+      - '.github/workflows/validate-linux-sync.yml'
+      - '.github/tests/test-linux-sync-index-tree.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-sync-index-tree:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout AWEOS
+        uses: actions/checkout@v5
+
+      - name: Test Linux sync index-tree verification
+        run: bash .github/tests/test-linux-sync-index-tree.sh
