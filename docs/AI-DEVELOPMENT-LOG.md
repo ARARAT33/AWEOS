@@ -421,3 +421,9 @@ successfully downloaded text file (SHA: 61cbe50dc5b3cfb605daba656b5a62aa3a09b5b8
 3. Capture a bounded BIOS interrupt/instruction trace that includes the first faulting vector and RIP before changing the boot path; retain strict rootfs and compositor readiness gates.
 4. Validate PR #80's staged-tree fix with a real scheduled sync run, while preserving the hard /linux-only boundary.
 5. Implement a real unprivileged AYUI session before enabling privileged IPC capabilities; then continue the DRM/KMS backend and only afterwards expand the network platform.
+
+
+### CI status update after the architecture audit
+- Userland Validation run #47985084697 has now completed successfully on code commit 07f1f23476f68289b615ff9664cc3f85587d6132, including the shell/C regression suite, repository-boundary check, Cargo metadata, Rust workspace tests, release build and expected-binary check.
+- Full image/boot run #47985084589 was still in progress at this update, currently building AWEOS images. No kernel/ISO/BIOS/UEFI success is claimed.
+- The subsequent PR-head commit 653fadc9c8b7191507c955d1e39bb7a1518144eb changes only this development log; compare confirms no source or build-script changes after the tested code commit.
