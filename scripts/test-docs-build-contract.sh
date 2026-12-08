@@ -35,12 +35,12 @@ make_targets="$(awk '
             }
         }
     }
-' "\${MAKEFILE}" | sort -u)"
+' "${MAKEFILE}" | sort -u)"
 
 missing=""
-for target in $(grep -oE 'make [A-Za-z][A-Za-z0-9_-]*' "\${README}" | awk '{print $2}' | sort -u); do
-    if ! grep -Fxq -- "\${target}" <<< "\${make_targets}"; then
-        missing="\${missing} \${target}"
+for target in $(grep -oE 'make [A-Za-z][A-Za-z0-9_-]*' "${README}" | awk '{print $2}' | sort -u); do
+    if ! grep -Fxq -- "${target}" <<< "${make_targets}"; then
+        missing="${missing} ${target}"
     fi
 done
 [ -z "${missing}" ] || fail "README documents make targets missing from the Makefile:${missing}"
