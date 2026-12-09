@@ -1,5 +1,3 @@
-successfully downloaded text file (SHA: 247d91d36508d3614316d40d4f98b96278b55fa4)
-successfully downloaded text file (SHA: fd0f172e2500df5e659f3a9dca40c5263e8ab544)
 # AWEOS Build System
 # Canonical interface for the currently implemented AWEOS userland.
 # IMPORTANT: /linux is a vendored, strictly read-only kernel tree.
@@ -92,6 +90,10 @@ test-rust:
 	@cargo test --workspace
 
 test-shell:
+	@set -euo pipefail; \
+	if grep -nH '^successfully downloaded text file (SHA: ' README.md docs/AI-DEVELOPMENT-LOG.md scripts/*.sh; then \
+		echo "ERROR: downloaded-file receipt metadata must not be committed as source text." >&2; exit 1; \
+	fi
 	@set -euo pipefail; \
 	for script in $(SHELL_SCRIPTS); do \
 		bash -n "$$script"; \
