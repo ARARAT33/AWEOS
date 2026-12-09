@@ -473,3 +473,42 @@
 2. Capture a bounded BIOS interrupt trace with the first faulting RIP before changing the boot path.
 3. Reconcile PR #58's PID 1 recovery supervisor work with the current stack; then implement a real unprivileged AYUI session and a DRM/KMS backend.
 4. Network platform (device identity, discovery, secure transport, distributed services) is still unimplemented in master.
+
+
+## 2026-12-09 run 11 — Remove download-receipt contamination from build inputs
+
+### Repository state and prior work inspected
+- Default branch: `master`, head `6dcf2b315804128d9c2c4e07abaf974e2819822b`.
+- The newest commit is the scheduled Linux upstream sync. Its workflow run #48083996526 completed successfully; the sync job's checks passed, including the strict outside-`/linux` boundary check.
+- The previous documentation/build-contract work landed through PR #83. The latest scheduled safe-integration workflow run #48215509673 completed successfully.
+- The open PR stack still includes #81 (x86-64 baseline gate), #79/#78 (rootfs/runner work), and other older draft branches. They were not rewritten or deleted.
+
+### Exact CI failure attributed
+- Master image workflow run #48077115630 failed at `make test-shell`, before image creation or QEMU boot.
+- Master Userland Validation run #48077115560 failed at the same shell regression step.
+- Both job logs report: `scripts/test-docs-build-contract.sh: line 1: syntax error near unexpected token '('`, with line 1 equal to `successfully downloaded text file (SHA: a97621357ba036f2d5af295390c9604960d3d216)`.
+- The merged PR #83 diff confirms the same download-receipt text was accidentally committed at the start of `scripts/test-docs-build-contract.sh` (one line), `README.md` (two lines), and `Makefile` (two lines). These are transport/status strings, not source code.
+- Because `make test-shell` stops during the shell syntax/regression phase, the image build, BIOS test, and UEFI test were skipped. This run provides no new kernel/ISO/boot result.
+
+### Changes on `fix/remove-fetch-metadata-prefix-20261209`
+- Removed the five accidental receipt lines from `README.md`, `Makefile`, and `scripts/test-docs-build-contract.sh`; the intended documentation and regression code are preserved.
+- Added a fail-fast receipt scan to `make test-shell` so contaminated README, development-log, or shell-script inputs produce an explicit diagnostic before the shell syntax loop.
+- Added a matching check to `test-docs-build-contract.sh` for README, Makefile, and the development log.
+- No files under `/linux` were changed. No existing branch, commit, or pull request was deleted or force-updated.
+
+### Validation status
+- Source-level cause is confirmed by the public Actions job logs and the PR #83 commit diff.
+- The fix is committed only to a new branch from the current master head. This connector environment did not run the full shell suite, kernel build, ISO build, or QEMU matrix locally.
+- Exact-head GitHub Actions checks are pending. No test pass or boot success is claimed for this branch.
+
+### Remaining issues
+1. Confirm both `make test-shell` and the Userland Validation workflow pass on the new branch.
+2. If the shell suite passes, inspect the full x86_64 image workflow and its BIOS/UEFI results separately.
+3. Continue to keep the x86-64 baseline gate strict; investigate runtime-dispatch findings at symbol/function level rather than weakening the scanner.
+4. The current AYUI Winit backend is not yet a DRM/KMS bare-metal compositor; least-privilege desktop-session separation remains outstanding.
+5. AOSIN/package trust, secure device-to-device transport, discovery, and distributed execution are not complete production capabilities.
+
+### Next run priorities
+1. Review exact-head checks for this branch and capture the next concrete failure, if any.
+2. Keep the pull request draft until userland and full image/boot checks have been evaluated.
+3. Continue the architecture work only after the build/test baseline is stable; preserve the strict `/linux` read-only invariant.
