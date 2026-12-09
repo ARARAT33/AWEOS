@@ -1,4 +1,3 @@
-# AWEOS AI Development Log
 
 ## 2026-11-12 — Rootfs regression and ISO-build stack integration
 
@@ -486,7 +485,6 @@
 ### Exact CI failure attributed
 - Master image workflow run #48077115630 failed at `make test-shell`, before image creation or QEMU boot.
 - Master Userland Validation run #48077115560 failed at the same shell regression step.
-- Both job logs report: `scripts/test-docs-build-contract.sh: line 1: syntax error near unexpected token '('`, with line 1 equal to `successfully downloaded text file (SHA: a97621357ba036f2d5af295390c9604960d3d216)`.
 - The merged PR #83 diff confirms the same download-receipt text was accidentally committed at the start of `scripts/test-docs-build-contract.sh` (one line), `README.md` (two lines), and `Makefile` (two lines). These are transport/status strings, not source code.
 - Because `make test-shell` stops during the shell syntax/regression phase, the image build, BIOS test, and UEFI test were skipped. This run provides no new kernel/ISO/boot result.
 
@@ -512,3 +510,37 @@
 1. Review exact-head checks for this branch and capture the next concrete failure, if any.
 2. Keep the pull request draft until userland and full image/boot checks have been evaluated.
 3. Continue the architecture work only after the build/test baseline is stable; preserve the strict `/linux` read-only invariant.
+
+## 2026-12-09 run 2 — QEMU first-fault diagnostics on top of the receipt fix
+
+### Prior-run state inspected
+- PR #84 (fix(ci): remove download receipt contamination from build inputs) is open, head `6cb31b70b4fbe36e7eb80e3062e5ad73e197763e`, based on master `6dcf2b315804128d9c2c4e07abaf974e2819822b`.
+- Exact-head CI for PR #84: the `userland` check passed (run 48227248381); the `build-and-boot-test` check failed (run 48227248393) with the long-standing BIOS triple fault, before any UEFI result. No new kernel/ISO regression was introduced by PR #84.
+
+### Work done
+- The BIOS boot failure diagnostics only annotated the last 8 debug-log lines, which for a triple fault are a register dump (XMM/FPR rows), hiding the first faulting vector and RIP.
+- Extended `scripts/run-qemu-tests.sh`:
+  - Default QEMU debug flags now include `int` (`int,guest_errors,cpu_reset`) so interrupt/exception records with the faulting vector and `pc=` RIP are captured.
+  - Added `annotate_first_fault`, which annotates the first exception records (`v=`) and the first `CPU Reset ... EIP=` record on every failure path, before the register-dump tail; a reset-only trace produces an explicit no-records diagnostic instead of silence.
+- Added `scripts/test-qemu-fault-diagnostics.sh`, a fail-closed regression that verifies the default flags, the annotator on all failure paths, and correct extraction of the first faulting vector/RIP and reset EIP from a fixture debug log; wired into `make test-shell`.
+- No files under `/linux` were touched. No branches, commits, or pull requests were deleted or force-pushed.
+
+### Changed files
+- scripts/run-qemu-tests.sh
+- scripts/test-qemu-fault-diagnostics.sh (new)
+- Makefile (test-shell wiring)
+- docs/AI-DEVELOPMENT-LOG.md (this entry)
+
+### Validation status
+- This connector environment cannot run QEMU, kernel builds, or ISO builds locally; the regression was verified by the new fixture-based shell test, which must pass in CI via `make test-shell`.
+- Exact-head GitHub Actions checks for the new branch are pending. No test pass or boot success is claimed.
+
+### Remaining issues
+1. The BIOS triple fault itself remains unresolved; the new first-fault annotations must be read from the next boot-test run to attribute the faulting vector and RIP.
+2. The x86-64 baseline gate (PR #81) and rootfs/runner work (PRs #78/#79) remain open.
+3. AYUI DRM/KMS bare-metal backend, least-privilege desktop sessions, AOSIN package trust, and the network platform (discovery, secure transport, distributed execution) remain unimplemented in master.
+
+### Next run priorities
+1. Read the first-fault annotations from the next BIOS boot-test run and attribute the triple fault to its exact vector and RIP.
+2. Evaluate PR #84's merge once its checks are re-run with this stack.
+3. Keep the strict /linux read-only invariant and the x86-64 baseline gate strict.
