@@ -9,7 +9,7 @@ TARGET_MODE="${2:-all}"
 
 case "${TARGET_MODE}" in
     all|bios|uefi) ;;
-    *) echo "ERROR: unsupported QEMU target mode: ${TARGET_MODE}" >&2; exit 2 ;;
+    *) echo "ERROR: unsupported QEMU target mode: ${TARGET_MODE}" >&2; exit 1 ;;
 esac
 
 test -s "${ISO_PATH}" || { echo "ERROR: ISO not found at ${ISO_PATH}" >&2; exit 1; }
@@ -29,12 +29,42 @@ annotate_log_tail() {
     done
 }
 
+# Emit the FIRST faulting events from the emulator debug trace. A triple fault
+# makes QEMU print a full register dump, so a tail-only view drowns the root
+# cause in reset noise. The first interrupt/exception record carries the
+# faulting vector and RIP, and the first CPU-reset record carries the EIP at
+# reset; annotating those first records keeps the diagnosis fail-closed.
+annotate_first_fault() {
+    local debuglog="$1" label="$2"
+    [ -f "${debuglog}" ] || return 0
+
+    local first_exceptions
+    first_exceptions="$(grep -m 5 -E 'v=[0-9a-fA-F]+' "${debuglog}" | cut -c1-200 || true)"
+    if [ -n "${first_exceptions}" ]; then
+        while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            echo "::error::AWEOS ${label} first faulting record: ${line}"
+        done <<< "${first_exceptions}"
+    else
+        echo "::error::AWEOS ${label} first-fault scan found no interrupt/exception records in the debug trace."
+    fi
+
+    local first_reset
+    first_reset="$(grep -m 2 -E 'CPU Reset.*EIP=' "${debuglog}" | cut -c1-200 || true)"
+    if [ -n "${first_reset}" ]; then
+        while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            echo "::error::AWEOS ${label} first reset record: ${line}"
+        done <<< "${first_reset}"
+    fi
+}
+
 test_boot() {
     local mode="$1"
     local logfile="$2"
     local mode_lc="${mode,,}"
     local debuglog="${BUILD_DIR}/qemu-${mode_lc}-debug.log"
-    local debug_flags="${AWEOS_QEMU_DEBUG_FLAGS:-guest_errors,cpu_reset}"
+    local debug_flags="${AWEOS_QEMU_DEBUG_FLAGS:-int,guest_errors,cpu_reset}"
     shift 2
 
     echo "Testing AWEOS ${mode} boot..."
@@ -51,6 +81,7 @@ test_boot() {
     # timeout(124) is expected because AWEUI is intentionally a long-running compositor.
     if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 124 ]; then
         echo "FAIL: QEMU exited with status ${rc} during ${mode} boot." >&2
+        annotate_first_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -58,6 +89,7 @@ test_boot() {
 
     grep -q "AWEOS ROOTFS READY: mode=" "${logfile}" || {
         echo "FAIL: root filesystem did not reach its init hand-off marker in ${mode} mode." >&2
+        annotate_first_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -65,6 +97,7 @@ test_boot() {
 
     if grep -qiE "kernel panic|unable to mount root fs|VFS: Cannot open root device" "${logfile}"; then
         echo "FAIL: kernel/root-filesystem failure detected in ${mode} log." >&2
+        annotate_first_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -77,6 +110,7 @@ test_boot() {
         echo "SUCCESS: AWEOS ${mode} boot reached a running AYUI compositor."
     else
         echo "FAIL: AYUI compositor did not submit its first frame in ${mode} mode; rootfs hand-off alone is not desktop readiness." >&2
+        annotate_first_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
