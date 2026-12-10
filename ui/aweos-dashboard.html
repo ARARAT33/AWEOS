@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="hy" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AWEOS Project Dashboard</title>
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121821; --panel2:#0e141c; --line:#1e2937;
+    --text:#dbe4ee; --muted:#8296ac; --accent:#3aa0ff; --green:#3ecf8e;
+    --amber:#f2b84b; --red:#ff6b6b; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,sans-serif;display:flex;min-height:100vh}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  /* Sidebar */
+  nav{width:250px;background:var(--panel2);border-right:1px solid var(--line);padding:20px 0;position:sticky;top:0;height:100vh;overflow-y:auto;flex-shrink:0}
+  .logo{padding:0 20px 18px;border-bottom:1px solid var(--line)}
+  .logo h1{font-size:20px;letter-spacing:1px}
+  .logo h1 span{color:var(--accent)}
+  .logo p{font-size:11px;color:var(--muted);margin-top:4px}
+  .navlist{margin-top:12px}
+  .navlist button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--muted);padding:11px 20px;font-size:14px;cursor:pointer;border-left:3px solid transparent;font-family:inherit}
+  .navlist button:hover{color:var(--text);background:#141c26}
+  .navlist button.active{color:var(--text);background:#141c26;border-left-color:var(--accent)}
+  /* Main */
+  main{flex:1;padding:28px 34px;max-width:1100px}
+  h2{font-size:22px;margin-bottom:6px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-bottom:22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h3{font-size:14px;margin-bottom:8px;color:var(--text)}
+  .card p{font-size:12.5px;color:var(--muted);line-height:1.55}
+  .stat .num{font-size:26px;font-weight:600}
+  .stat .lbl{font-size:12px;color:var(--muted);margin-top:2px}
+  .badge{display:inline-block;font-size:10.5px;padding:3px 9px;border-radius:20px;font-weight:600;letter-spacing:.4px}
+  .b-green{background:rgba(62,207,142,.14);color:var(--green)}
+  .b-amber{background:rgba(242,184,75,.14);color:var(--amber)}
+  .b-red{background:rgba(255,107,107,.14);color:var(--red)}
+  .b-blue{background:rgba(58,160,255,.14);color:var(--accent)}
+  .b-purple{background:rgba(167,139,250,.14);color:var(--purple)}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
+  th{background:var(--panel2);color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.5px}
+  tr:last-child td{border-bottom:none}
+  td a{font-weight:500}
+  .muted{color:var(--muted)}
+  section{display:none}
+  section.visible{display:block}
+  .note{background:rgba(242,184,75,.08);border:1px solid rgba(242,184,75,.3);border-radius:10px;padding:14px 16px;font-size:13px;line-height:1.6;margin-bottom:20px}
+  .note b{color:var(--amber)}
+  ul.clean{list-style:none}
+  ul.clean li{padding:7px 0;border-bottom:1px solid var(--line);font-size:13px;display:flex;justify-content:space-between;gap:12px}
+  ul.clean li:last-child{border-bottom:none}
+  .footer{margin-top:34px;color:var(--muted);font-size:11.5px}
+  @media (max-width:760px){nav{width:100%;height:auto;position:relative} body{flex-direction:column}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="logo">
+    <h1>AWE<span>OS</span></h1>
+    <p>Network-centric modular OS · Dashboard</p>
+  </div>
+  <div class="navlist">
+    <button class="active" data-tab="overview">🏠 Համառոտ ակնարկ</button>
+    <button data-tab="boot">⚙️ Kernel / Boot</button>
+    <button data-tab="ayui">🖥️ AYUI Desktop</button>
+    <button data-tab="aosin">📦 AOSIN Packages</button>
+    <button data-tab="network">🌐 Network Platform</button>
+    <button data-tab="ci">🧪 CI / CD Կարգավիճակ</button>
+    <button data-tab="prs">🔀 Pull Requests</button>
+    <button data-tab="roadmap">🗺️ Ճանապարհային քարտեզ</button>
+    <button data-tab="launch">🚀 Գործարկում (PowerShell)</button>
+  </div>
+</nav>
+
+<main>
+<!-- OVERVIEW -->
+<section id="overview" class="visible">
+  <h2>Համառոտ ակնարկ</h2>
+  <p class="sub">Snapshot՝ 2026-12-10 · master <code>4a5dc3b</code> · <a href="https://github.com/ARARAT33/AWEOS" target="_blank">ARARAT33/AWEOS</a></p>
+  <div class="grid">
+    <div class="card stat"><div class="num" style="color:var(--green)">✅</div><div class="lbl">Linux kernel sync (torvalds/linux)</div></div>
+    <div class="card stat"><div class="num" style="color:var(--amber)">⚠️</div><div class="lbl">BIOS boot. triple fault. չլուծված</div></div>
+    <div class="card stat"><div class="num" style="color:var(--blue)">Rust</div><div class="lbl">12 release binary (x86-64 baseline)</div></div>
+    <div class="card stat"><div class="num" style="color:var(--purple)">512 MiB</div><div class="lbl">Default rootfs (IMG_SIZE_MB)</div></div>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <h3>Kernel & Boot <span class="badge b-green">SYNC OK</span></h3>
+      <p>Limine bootloader, BIOS+UEFI ISO, upstream Linux սինխրոնիզացիա ամեն օր։ Init hand-off-ից առաջ BIOS triple fault՝ ախտորոշվում է QEMU first-fault անոտացիաներով։</p>
+    </div>
+    <div class="card">
+      <h3>AYUI Desktop <span class="badge b-amber">IN PROGRESS</span></h3>
+      <p>Rust workspace (Smithay/winit): 12 երկուական։ Ներկա backend-ը nested Winit է, ոչ DRM/KMS bare-metal compositor։</p>
+    </div>
+    <div class="card">
+      <h3>AOSIN Packages <span class="badge b-amber">HARDENED</span></h3>
+      <p>awepkg v1.1՝ fail-closed install/remove, path traversal և forbidden-path validation, unsigned տեղադրումը լռելյայն արգելված։</p>
+    </div>
+    <div class="card">
+      <h3>Network Platform <span class="badge b-blue">DESIGN</span></h3>
+      <p>Device Identity Manager ներդրված branch-ում, Network Manager / Service Discovery / Distributed Resource մոդուլները նախագծման փուլում։</p>
+    </div>
+  </div>
+  <div class="note"><b>Հիմնական արգելափակում.</b> BIOS boot triple fault-ը init hand-off-ից առաջ։ Հաջորդ քայլը՝ կարդալ PR #85-ի first-fault vector + RIP անոտացիաները հաջորդ boot-test run-ից։</div>
+</section>
+
+<!-- BOOT -->
+<section id="boot">
+  <h2>Kernel / Boot</h2>
+  <p class="sub">Linux upstream + Limine, BIOS/UEFI, QEMU թեստեր</p>
+  <div class="grid">
+    <div class="card"><h3>Bootloader</h3><p>Limine (<code>limine.conf</code>), BIOS և UEFI ISO կառուցում, անկախ QEMU ստուգումներ <code>make test-qemu</code>-ով։</p></div>
+    <div class="card"><h3>Kernel source</h3><p><code>/linux</code> subtree՝ ամենօրյա sync torvalds/linux-ի հետ (վերջին՝ b83b037f)։ Read-only invariant + index-tree verification CI-ում։</p></div>
+    <div class="card"><h3>Diagnostics</h3><p><code>run-qemu-tests.sh</code>՝ int/guest_errors/cpu_reset trace, first-fault annotator (vector, RIP, reset EIP), fault-byte ELF mapper (<code>map-user-fault-bytes.sh</code>)։</p></div>
+    <div class="card"><h3>x86-64 baseline</h3><p>Fail-closed ISA gate (<code>check-x86-64-baseline.sh</code>)՝ VEX/EVEX, BMI, POPCNT և այլն մերժվում են բոլոր 12 release binary-ներում։</p></div>
+  </div>
+  <table>
+    <tr><th>Ստուգում</th><th>Կարգավիճակ</th><th>Ծանոթագրություն</th></tr>
+    <tr><td>Linux sync (scheduled)</td><td><span class="badge b-green">PASS</span></td><td class="muted">Run #112, 2026-12-09</td></tr>
+    <tr><td>Shell / C regressions (<code>make test-shell</code>)</td><td><span class="badge b-green">PASS</span></td><td class="muted">Receipt-contamination fix-ից հետո</td></tr>
+    <tr><td>Rust workspace tests</td><td><span class="badge b-green">PASS</span></td><td class="muted">Userland Validation</td></tr>
+    <tr><td>UEFI boot</td><td><span class="badge b-red">FAILED</span></td><td class="muted">Ժառանգված խափանում, UEFI-ին չի հասնում</td></tr>
+    <tr><td>BIOS boot</td><td><span class="badge b-red">TRIPLE FAULT</span></td><td class="muted">Init hand-off-ից առաջ · ախտորոշվում է</td></tr>
+  </table>
+</section>
+
+<!-- AYUI -->
+<section id="ayui">
+  <h2>AYUI Desktop</h2>
+  <p class="sub">Rust AWEUI workspace · Smithay / winit</p>
+  <div class="grid">
+    <div class="card"><h3>Ներկա վիճակ</h3><p>AYUI-ն գործարկվում է որպես nested Winit backend, ոչ թե bare-metal DRM/KMS compositor։ Կենդանի համակարգում գործարկվում է առանց display server-ի, ուստի winit-ը պահանջում է WAYLAND_DISPLAY / DISPLAY։</p></div>
+    <div class="card"><h3>Թիրախային backend</h3><p>Իրական DRM/KMS backend՝ device/session discovery + first frame իրական output-ի վրա. Winit-ը մնում է միայն development backend։</p></div>
+    <div class="card"><h3>Բաղադրիչներ</h3><p>Window manager, shell, launcher, taskbar, notification center, settings, file manager, terminal, system monitor. Թեմաներ՝ light/dark։</p></div>
+    <div class="card"><h3>Հայտնի սահմանափակում</h3><p>PR #26-ում կա PID 1 recovery supervisor և Xvfb smoke test. անհրաժեշտ է միավորել գոյություն ունեցող աշխատանքը, ոչ թե կրկնել։</p></div>
+  </div>
+  <div class="note"><b>Ուշադրություն.</b> «AYUI-ն աշխատում է» փաստ չի հայտարարվում մինչև DRM first-frame readiness թեստի իրական անցումը BIOS/UEFI QEMU մատրիցայում։</div>
+</section>
+
+<!-- AOSIN -->
+<section id="aosin">
+  <h2>AOSIN Package Manager</h2>
+  <p class="sub">awepkg v1.1 · fail-closed security model</p>
+  <ul class="clean">
+    <li><span>Unsigned install-ի արգելում (լռելյայն)</span><span class="badge b-green">✓ Իրականացված</span></li>
+    <li><span>Package name validation <code>^[A-Za-z0-9][A-Za-z0-9._-]*$</code></span><span class="badge b-green">✓</span></li>
+    <li><span>Tar member նախավալիդացիա (path traversal, <code>..</code>, forbidden targets)</span><span class="badge b-green">✓</span></li>
+    <li><span>Fail-closed payload copy, <code>|| true</code> հեռացված</span><span class="badge b-green">✓</span></li>
+    <li><span>Safe remove (recorded path validation)</span><span class="badge b-green">✓</span></li>
+    <li><span>Cryptographic signatures</span><span class="badge b-amber">Կարևոր հաջորդ քայլ</span></li>
+    <li><span>Dependency resolution + repository management</span><span class="badge b-red">Բացակայում է</span></li>
+    <li><span>Sandboxing / permissions / rollback</span><span class="badge b-red">Բացակայում է</span></li>
+  </ul>
+  <div class="note" style="margin-top:18px"><b>Թեստեր.</b> <code>test-awepkg-safety.sh</code>՝ 7 fixture regression, միացված <code>make test-shell</code>-ին։</div>
+</section>
+
+<!-- NETWORK -->
+<section id="network">
+  <h2>AWEOS Network Platform</h2>
+  <p class="sub">Ցանցակենտրոն ճարտարապետության 10 մոդուլների վիճակը</p>
+  <table>
+    <tr><th>Մոդուլ</th><th>Վիճակ</th></tr>
+    <tr><td>Device Identity Manager</td><td><span class="badge b-amber">Branch-ում (PR #feat/device-identity-manager)</span></td></tr>
+    <tr><td>Network Manager</td><td><span class="badge b-blue">Նախագծում</span></td></tr>
+    <tr><td>Service Discovery Engine</td><td><span class="badge b-blue">Նախագծում</span></td></tr>
+    <tr><td>Connection Manager</td><td><span class="badge b-blue">Նախագծում</span></td></tr>
+    <tr><td>Network Security Manager</td><td><span class="badge b-blue">Նախագծում</span></td></tr>
+    <tr><td>Distributed Resource Manager</td><td><span class="badge b-blue">Նախագծում</span></td></tr>
+    <tr><td>Remote Access Manager</td><td><span class="badge b-red">Չսկսված</span></td></tr>
+    <tr><td>Network Diagnostics</td><td><span class="badge b-red">Չսկսված</span></td></tr>
+    <tr><td>Synchronization Engine</td><td><span class="badge b-red">Չսկսված</span></td></tr>
+    <tr><td>Network API Gateway</td><td><span class="badge b-red">Չսկսված</span></td></tr>
+  </table>
+  <p class="sub" style="margin-top:14px">Սկզբունք՝ offline-first, local-LAN գործարկում առանց ինտերնետի, արտաքին ծառայությունները՝ ընտրովի և փոխարինելի։</p>
+</section>
+
+<!-- CI -->
+<section id="ci">
+  <h2>CI / CD Կարգավիճակ</h2>
+  <p class="sub">Vքեր արդյունքների հղումներով · <a href="https://github.com/ARARAT33/AWEOS/actions" target="_blank">Բոլոր Actions-ները</a></p>
+  <table>
+    <tr><th>Workflow</th><th>Արդյունք</th><th>Ամսաթիվ</th></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/actions?query=branch%3Amaster" target="_blank">Safe branch integration #59</a></td><td><span class="badge b-green">PASS</span></td><td class="muted">2026-12-10</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/actions" target="_blank">AWEOS Linux Kernel Sync #112</a></td><td><span class="badge b-green">PASS</span></td><td class="muted">2026-12-09</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/84" target="_blank">Userland Validation (PR #84 head)</a></td><td><span class="badge b-green">PASS</span></td><td class="muted">2026-12-09 · run 48227248381</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/84" target="_blank">Image & Boot (PR #84 head)</a></td><td><span class="badge b-red">FAIL</span></td><td class="muted">BIOS triple fault (ժառանգված)</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/85" target="_blank">Userland Validation (PR #85 head)</a></td><td><span class="badge b-green">PASS</span></td><td class="muted">2026-12-10 · run #936</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/85" target="_blank">Image & Boot (PR #85 head)</a></td><td><span class="badge b-red">FAIL</span></td><td class="muted">Triple fault · first-fault անոտացիաներ կարդալ հաջորդ run-ից</td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/81" target="_blank">x86-64 baseline gate (PR #81)</a></td><td><span class="badge b-green">PASS</span></td><td class="muted">run #47608165320</td></tr>
+  </table>
+</section>
+
+<!-- PRS -->
+<section id="prs">
+  <h2>Pull Requests</h2>
+  <p class="sub">Վերջին ակտիվ PR-ները · <a href="https://github.com/ARARAT33/AWEOS/pulls" target="_blank">Բոլորը</a></p>
+  <table>
+    <tr><th>#</th><th>Վերնագիր</th><th>Վիճակ</th></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/86" target="_blank">#86</a></td><td>docs: record 2026-12-10 run (PR #84 landed, PR #85 re-based)</td><td><span class="badge b-blue">OPEN</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/85" target="_blank">#85</a></td><td>diagnostics: surface first faulting vector + RIP in QEMU boot tests</td><td><span class="badge b-blue">OPEN (draft)</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/84" target="_blank">#84</a></td><td>fix(ci): remove download receipt contamination from build inputs</td><td><span class="badge b-green">MERGED</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/83" target="_blank">#83</a></td><td>docs: land README build-contract fix</td><td><span class="badge b-green">MERGED</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/81" target="_blank">#81</a></td><td>ci: fail-closed x86-64 baseline ISA gate</td><td><span class="badge b-blue">OPEN (draft)</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/80" target="_blank">#80</a></td><td>fix(ci): verify Linux sync subtree from the index tree</td><td><span class="badge b-green">MERGED</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/79" target="_blank">#79</a></td><td>fix(boot): keep copied host runtime on x86-64 baseline</td><td><span class="badge b-blue">OPEN (draft)</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/78" target="_blank">#78</a></td><td>ci: preserve image-build headroom, diagnose BIOS/UEFI boot</td><td><span class="badge b-blue">OPEN (draft)</span></td></tr>
+    <tr><td><a href="https://github.com/ARARAT33/AWEOS/pull/77" target="_blank">#77</a></td><td>security(awepkg): fail-closed install/remove paths</td><td><span class="badge b-blue">OPEN (draft)</span></td></tr>
+  </table>
+</section>
+
+<!-- ROADMAP -->
+<section id="roadmap">
+  <h2>Ճանապարհային քարտեզ</h2>
+  <p class="sub">Առաջնահերթությունները ըստ վերջին հաշվետվության</p>
+  <ul class="clean">
+    <li><span>1. PR #85-ի first-fault անոտացիաներից տեղայնացնել BIOS triple fault-ը (vector/RIP → kernel/Limine ուղի)</span><span class="badge b-red">P0</span></li>
+    <li><span>2. Թիրախավորված շտկում stacked branch-ում + BIOS/UEFI վերաթեստ</span><span class="badge b-red">P0</span></li>
+    <li><span>3. DRM/KMS AYUI backend + first-frame readiness թեստ</span><span class="badge b-amber">P1</span></li>
+    <li><span>4. awepkg cryptographic signatures + dependency resolution</span><span class="badge b-amber">P1</span></li>
+    <li><span>5. Network Manager + Service Discovery (offline-first LAN)</span><span class="badge b-amber">P1</span></li>
+    <li><span>6. Փաստաթղթերի և կոդի համաժամեցում (docs build contract)</span><span class="badge b-green">Ընթացիկ</span></li>
+    <li><span>7. ARM64 պորտավորման նախագիծ</span><span class="badge b-blue">P2</span></li>
+  </ul>
+</section>
+
+<!-- LAUNCH -->
+<section id="launch">
+  <h2>Գործարկում Windows PowerShell-ով</h2>
+  <p class="sub">Dashboard-ը ինքնուրույն HTML ֆայլ է՝ առանց ինտերնետի և տեղադրման</p>
+  <div class="card" style="margin-bottom:16px">
+    <h3>Տարբերակ 1 · Արագ բացում (ամենապարզը)</h3>
+    <p>Dashboard-ը բացել զննարկիչով պարզապես ֆայլից.</p>
+    <pre style="background:#0a0e14;border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:10px;font-size:12.5px;color:#9ecbff;overflow-x:auto"><code># Պահանջվում է՝ միայն PowerShell
+cd C:\Projects\AWEOS          # քո տեղական clone-ի ուղին
+git pull origin master
+Start-Process "ui\aweos-dashboard.html"</code></pre>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <h3>Տարբերակ 2 · Local web server (լիարժեք փորձ)</h3>
+    <p>Եթե ցանկանում ես http:// հասցեով և ամբողջ թղթապանակի դիտումով.</p>
+    <pre style="background:#0a0e14;border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:10px;font-size:12.5px;color:#9ecbff;overflow-x:auto"><code>cd C:\Projects\AWEOS
+python -m http.server 8080
+Start-Process "http://localhost:8080/ui/aweos-dashboard.html"</code></pre>
+    <p style="margin-top:8px">Դադարեցնել սերվերը՝ <b>Ctrl + C</b> նույն պատուհանում։</p>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <h3>Տարբերակ 3 · Եթե դեռ clone չունես</h3>
+    <pre style="background:#0a0e14;border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:10px;font-size:12.5px;color:#9ecbff;overflow-x:auto"><code>cd C:\Projects
+git clone https://github.com/ARARAT33/AWEOS.git
+cd AWEOS
+Start-Process "ui\aweos-dashboard.html"</code></pre>
+  </div>
+  <div class="card">
+    <h3>Ավտոմատ թարմացում (ըստ ցանկության)</h3>
+    <pre style="background:#0a0e14;border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:10px;font-size:12.5px;color:#9ecbff;overflow-x:auto"><code># Յուրաքանչյուր բացման ժամանակ թարմացնի repo-ն և բացի dashboard-ը
+function Show-Aweos {
+  git -C C:\Projects\AWEOS pull origin master
+  Start-Process "C:\Projects\AWEOS\ui\aweos-dashboard.html"
+}</code></pre>
+    <p style="margin-top:8px">Ֆունկցիան ավելացրու PowerShell profile-ին (<code>notepad $PROFILE</code>)՝ հետո բավական է գրել <code>Show-Aweos</code>։</p>
+  </div>
+</section>
+
+<div class="footer">AWEOS Dashboard · գեներացված 2026-12-10 · Տվյալները՝ ռեպոզիտորիայի իրական CI արդյունքներից · Թարմացրու git pull-ով</div>
+</main>
+
+<script>
+  document.querySelectorAll('.navlist button').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      document.querySelectorAll('.navlist button').forEach(function(b){b.classList.remove('active')});
+      btn.classList.add('active');
+      document.querySelectorAll('main section').forEach(function(s){s.classList.remove('visible')});
+      document.getElementById(btn.dataset.tab).classList.add('visible');
+    });
+  });
+</script>
+</body>
+</html>
