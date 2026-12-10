@@ -601,3 +601,9 @@
 - Full image/boot run #48476131460 completed dependency installation and was building the Limine host utility. Kernel/image construction, QEMU BIOS/UEFI, and release-artifact validation had not yet run.
 - These are checks on code commit `501425e`. The later branch head `9cc06ab` only appends this development-log update and does not change code.
 - The intermediate run #48475792392 failed at `make test-shell` before this final fixture alignment. Do not use that older failure as the status of the current code head.
+
+
+### CI progress update — Rust workspace tests passed
+- Userland Validation run #48476131542 on code commit `501425e`: shell/C regression suite **PASS**; repository-boundary check **PASS**; Cargo metadata validation **PASS**; Rust workspace tests **PASS**. The release build of all Rust userland binaries was still running; expected-binary verification had not started.
+- Full image/boot run #48476131460: dependency installation, Limine host utility build, and the strict `/linux` pre-build integrity check **PASS**; Rust workspace tests were still running. Image creation and BIOS/UEFI boot tests had not started.
+- No complete Userland Validation or image/boot workflow pass is claimed until the remaining steps finish.
