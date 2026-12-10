@@ -512,3 +512,25 @@
 1. Review exact-head checks for this branch and capture the next concrete failure, if any.
 2. Keep the pull request draft until userland and full image/boot checks have been evaluated.
 3. Continue the architecture work only after the build/test baseline is stable; preserve the strict `/linux` read-only invariant.
+
+## 2026-12-10 — Receipt-contamination fix landed; stacked diagnostics PR re-based
+
+### Work completed
+- Reviewed recent master commits, open PRs (#84, #85, #81, #79, #78, #77, #76), and master CI: the "Safe branch integration" and "AWEOS Linux Kernel Sync" schedules pass; the image/boot and userland workflows on master failed only at the shell regression caused by the download-receipt contamination.
+- Verified on PR #84 head `6cb31b70` that Userland Validation passed (run 48227248381) and the failing image/boot check (run 48227248393) failed at the known, inherited BIOS triple fault before any UEFI result — not a regression of that PR.
+- Marked PR #84 ready for review and merged it into master (merge commit `4a5dc3beb45056ee0733acf73703b9c63d3736c9`). Master's `make test-shell` receipt contamination is now fixed on the default branch.
+- Re-pointed stacked draft PR #85 (QEMU first-fault diagnostics) onto master and issued a branch update so it merges the new master.
+
+### CI results referenced
+- PR #84 head: Userland Validation PASS; image/boot FAIL at the inherited BIOS triple fault.
+- PR #85 head: latest Userland Validation PASS (run #936); image/boot FAIL as expected while the triple fault persists (runs #1006, #1007).
+- Run logs for the failed image/boot runs could not be opened from this environment (GitHub run pages block automated access); the first-fault vector/RIP annotations from PR #85 must be read from the next boot-test run artifacts.
+
+### Limitations
+- This connector environment cannot build the kernel/ISO or run QEMU; no local boot test was possible.
+- The BIOS triple fault before init hand-off remains the blocking issue.
+
+### Next run priorities
+1. After PR #85's next image/boot run, read the new first-fault annotations (faulting vector, RIP, reset EIP) from the run artifacts and attribute the triple fault to an exact kernel/boot stage.
+2. Once the faulting vector is known, investigate the corresponding kernel/Limine path (paging setup, early exception handling) and implement a targeted fix on a stacked branch.
+3. Keep PR #85 draft until its own checks are evaluated; preserve the strict `/linux` read-only invariant and the x86-64 baseline gate.
