@@ -4,8 +4,8 @@ set -euo pipefail
 # Fail-closed regression for the QEMU first-fault diagnostics:
 # 1. the runner must request interrupt tracing by default,
 # 2. the runner must annotate the first faulting records before reset noise,
-# 3. the extraction logic must surface the faulting vector and EIP from a
-#    realistic debug-log fixture.
+# 3. the extraction logic must ignore a preceding hardware IRQ and surface
+#    the first CPU exception vector and RIP from a realistic debug-log fixture.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
@@ -32,21 +32,36 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 printf '%s\n' \
-    '     0: v=0d e=0000 i=1 cpl=0 IP=0008:ffffffff81001234 pc=ffffffff81001234' \
-    '     1: v=08 e=0000 i=1 cpl=0 IP=0008:ffffffff81001234 pc=ffffffff81001234' \
+    'Servicing hardware INT=0x08' \
+    '     0: v=08 e=0000 i=0 cpl=0 IP=0008:ffffffff81000010 pc=ffffffff81000010' \
+    'check_exception old: 0xffffffff new 0xd' \
+    '     1: v=0d e=0000 i=0 cpl=0 IP=0008:ffffffff81001234 pc=ffffffff81001234' \
+    'check_exception old: 0xd new 0x8' \
+    '     2: v=08 e=0000 i=0 cpl=0 IP=0008:ffffffff81001234 pc=ffffffff81001234' \
     'CPU Reset (CPU 0-0) EIP=deadbeef' \
     'XMM00=0000000000000000 0000000000000000' \
     'XMM01=0000000000000000 0000000000000000' \
     > "$tmp/qemu-bios-debug.log"
 
-first_exceptions="$(grep -m 5 -E 'v=[0-9a-fA-F]+' "$tmp/qemu-bios-debug.log" | cut -c1-200 || true)"
+first_exceptions="$(awk '
+    /check_exception old:/ { pending = $0; next }
+    pending != "" && /v=[0-9a-fA-F]+/ {
+        print pending
+        print $0
+        pending = ""
+        count++
+        if (count >= 5) exit
+    }
+' "$tmp/qemu-bios-debug.log" | cut -c1-200 || true)"
 [ -n "$first_exceptions" ] || fail "fixture extraction found no exception records."
-first_line="$(printf '%s\n' "$first_exceptions" | head -n 1)"
+first_line="$(printf '%s\n' "$first_exceptions" | grep -m 1 -E 'v=[0-9a-fA-F]+' || true)"
 grep -q 'v=0d' <<< "$first_line" \
-    || fail "first extracted record is not the first faulting vector (got: $first_line)"
+    || fail "first extracted record is not the first CPU exception vector (got: $first_line)"
 grep -q 'pc=ffffffff81001234' <<< "$first_line" \
     || fail "first extracted record does not carry the faulting RIP."
-
+if grep -q 'Servicing hardware INT' <<< "$first_exceptions"; then
+    fail "hardware IRQ was incorrectly reported as the first CPU exception."
+fi
 first_reset="$(grep -m 2 -E 'CPU Reset.*EIP=' "$tmp/qemu-bios-debug.log" | cut -c1-200 || true)"
 grep -q 'EIP=deadbeef' <<< "$first_reset" \
     || fail "reset extraction did not surface the reset EIP."
@@ -56,8 +71,19 @@ grep -q 'v=08' <<< "$first_exceptions" \
 
 # A reset-only trace (no exception records) must produce an explicit
 # no-records diagnostic instead of silent silence.
-printf '%s\n' 'CPU Reset (CPU 0-0) EIP=deadbeef' > "$tmp/empty-debug.log"
-empty_scan="$(grep -m 5 -E 'v=[0-9a-fA-F]+' "$tmp/empty-debug.log" || true)"
-[ -z "$empty_scan" ] || fail "reset-only fixture unexpectedly matched the exception pattern."
-
+printf '%s\n' \
+    'Servicing hardware INT=0x08' \
+    '     0: v=08 e=0000 i=0 cpl=0 IP=0008:ffffffff81000010 pc=ffffffff81000010' \
+    'CPU Reset (CPU 0-0) EIP=deadbeef' > "$tmp/empty-debug.log"
+empty_scan="$(awk '
+    /check_exception old:/ { pending = $0; next }
+    pending != "" && /v=[0-9a-fA-F]+/ {
+        print pending
+        print $0
+        pending = ""
+        count++
+        if (count >= 5) exit
+    }
+' "$tmp/empty-debug.log" || true)"
+[ -z "$empty_scan" ] || fail "IRQ/reset-only fixture unexpectedly matched the exception pattern."
 echo "PASS: QEMU first-fault diagnostics extraction is fail-closed and surfaced correctly."
