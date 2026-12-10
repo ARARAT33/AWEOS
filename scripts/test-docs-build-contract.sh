@@ -1,4 +1,3 @@
-successfully downloaded text file (SHA: a97621357ba036f2d5af295390c9604960d3d216)
 #!/bin/bash
 # Docs/build-contract consistency regression.
 # Fails closed when README.md documents build behavior that does not exist
@@ -18,6 +17,14 @@ fail() {
 [ -r "${README}" ] || fail "README.md not readable at ${README}"
 [ -r "${MAKEFILE}" ] || fail "Makefile not readable at ${MAKEFILE}"
 [ -r "${ROOTFS_SH}" ] || fail "scripts/build-rootfs.sh not readable at ${ROOTFS_SH}"
+
+# Download receipts are transport metadata, never valid repository source.
+for checked_file in "${README}" "${MAKEFILE}" "${ROOT}/docs/AI-DEVELOPMENT-LOG.md"; do
+    [ -f "${checked_file}" ] || continue
+    if grep -q '^successfully downloaded text file (SHA: ' "${checked_file}"; then
+        fail "download receipt metadata found in source file: ${checked_file}"
+    fi
+done
 
 # 1. Every build target referenced in README must exist in the Makefile.
 # Make permits several aliases on one rule, for example:

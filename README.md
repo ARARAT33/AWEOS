@@ -1,5 +1,3 @@
-successfully downloaded text file (SHA: fa14fb2c01fee93abf914784edd207fc44ee35b8)
-successfully downloaded text file (SHA: d8aeeea5392a323d29cc928416015e9aec38abea)
 # AWEOS Architecture & Complete OS Stack Documentation
 
 > **Current default desktop:** AYUI native desktop; Ubuntu Noble GNOME is the secondary graphical environment. AWEOS supplies its own Linux kernel build, Limine boot path, native utilities and OS integration; GNOME is the actual desktop session.
