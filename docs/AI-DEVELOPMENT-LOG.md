@@ -581,3 +581,15 @@
 - Updated both assertions to require the new interrupt-tracing flag while retaining the existing compositor-readiness and mandatory-UEFI checks.
 - This is a test-fixture alignment change only; it does not weaken boot readiness or alter runtime behavior.
 - The new commit triggers another exact-head validation run. The preceding run may still report the stale fixture failure because it is pinned to its original commit; the newest head is authoritative.
+
+
+### Diagnostic correctness follow-up — distinguish CPU exceptions from hardware IRQs
+- A review of QEMU's x86 `-d int` format found that a plain first-`v=` search is not sufficient: the stream contains ordinary hardware interrupts as well as exceptions, and the `i=` field identifies software `INT` instructions rather than marking all exceptions. QEMU emits a separate `check_exception old: ... new ...` record for exception processing. References: [QEMU x86 exception helper](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-master-dev/target/i386/excp_helper.c) and [QEMU x86 interrupt trace formatting](https://android.googlesource.com/platform/external/qemu/+/38f88f56cc69335359d77fc866c8c4fe50216bad/target/i386/op_helper.c).
+- Updated `annotate_first_fault` to pair each `check_exception` record with its following `v=` register record. Hardware IRQ records that precede the first CPU exception are now ignored, preventing a timer/device interrupt from being mislabeled as the boot fault.
+- Expanded `test-qemu-fault-diagnostics.sh` with a realistic fixture where a hardware IRQ appears before a general-protection exception and a subsequent double fault; the regression requires the first reported exception to be vector `0x0d` at RIP `0xffffffff81001234`, preserves the later exception, and checks reset-only/no-exception handling.
+- Local isolated validation: the fixture regression passed; `bash -n` passed for the isolated regression script and the copied annotator function; executing the annotator emitted the expected exception vectors/RIP and reset EIP. The repository-wide `make test-shell`, kernel/image build, and QEMU boot matrix have not been run locally.
+- Latest exact-head GitHub Actions runs for commit `501425e7adbb40a4933f5fe380e3371a0884f41e`: Userland Validation run #48476131542 and image/boot run #48476131460 were in progress when this entry was prepared. Older intermediate-head failures are not evidence about this final code head.
+
+### Remaining diagnostic boundary
+- The PR #84 BIOS artifact had an empty serial log and a QEMU debug file containing only reset snapshots at `EIP=0000fff0` followed by `Triple fault`; it had no exception records because that run did not enable `int` tracing. This is the firmware reset vector, not an identified faulting instruction.
+- The new PR #85 trace is needed to capture the actual first exception and RIP. Do not change the boot path based on the reset-vector snapshots alone.
