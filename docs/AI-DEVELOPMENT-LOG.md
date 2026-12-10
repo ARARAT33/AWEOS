@@ -486,7 +486,6 @@
 ### Exact CI failure attributed
 - Master image workflow run #48077115630 failed at `make test-shell`, before image creation or QEMU boot.
 - Master Userland Validation run #48077115560 failed at the same shell regression step.
-- Both job logs report: `scripts/test-docs-build-contract.sh: line 1: syntax error near unexpected token '('`, with line 1 equal to `successfully downloaded text file (SHA: a97621357ba036f2d5af295390c9604960d3d216)`.
 - The merged PR #83 diff confirms the same download-receipt text was accidentally committed at the start of `scripts/test-docs-build-contract.sh` (one line), `README.md` (two lines), and `Makefile` (two lines). These are transport/status strings, not source code.
 - Because `make test-shell` stops during the shell syntax/regression phase, the image build, BIOS test, and UEFI test were skipped. This run provides no new kernel/ISO/boot result.
 
@@ -512,3 +511,99 @@
 1. Review exact-head checks for this branch and capture the next concrete failure, if any.
 2. Keep the pull request draft until userland and full image/boot checks have been evaluated.
 3. Continue the architecture work only after the build/test baseline is stable; preserve the strict `/linux` read-only invariant.
+
+## 2026-12-09 run 2 — QEMU first-fault diagnostics on top of the receipt fix
+
+### Prior-run state inspected
+- PR #84 (fix(ci): remove download receipt contamination from build inputs) is open, head `6cb31b70b4fbe36e7eb80e3062e5ad73e197763e`, based on master `6dcf2b315804128d9c2c4e07abaf974e2819822b`.
+- Exact-head CI for PR #84: the `userland` check passed (run 48227248381); the `build-and-boot-test` check failed (run 48227248393) with the long-standing BIOS triple fault, before any UEFI result. No new kernel/ISO regression was introduced by PR #84.
+
+### Work done
+- The BIOS boot failure diagnostics only annotated the last 8 debug-log lines, which for a triple fault are a register dump (XMM/FPR rows), hiding the first faulting vector and RIP.
+- Extended `scripts/run-qemu-tests.sh`:
+  - Default QEMU debug flags now include `int` (`int,guest_errors,cpu_reset`) so interrupt/exception records with the faulting vector and `pc=` RIP are captured.
+  - Added `annotate_first_fault`, which annotates the first exception records (`v=`) and the first `CPU Reset ... EIP=` record on every failure path, before the register-dump tail; a reset-only trace produces an explicit no-records diagnostic instead of silence.
+- Added `scripts/test-qemu-fault-diagnostics.sh`, a fail-closed regression that verifies the default flags, the annotator on all failure paths, and correct extraction of the first faulting vector/RIP and reset EIP from a fixture debug log; wired into `make test-shell`.
+- No files under `/linux` were touched. No branches, commits, or pull requests were deleted or force-pushed.
+
+### Changed files
+- scripts/run-qemu-tests.sh
+- scripts/test-qemu-fault-diagnostics.sh (new)
+- Makefile (test-shell wiring)
+- docs/AI-DEVELOPMENT-LOG.md (this entry)
+
+### Validation status
+- This connector environment cannot run QEMU, kernel builds, or ISO builds locally; the regression was verified by the new fixture-based shell test, which must pass in CI via `make test-shell`.
+- Exact-head GitHub Actions checks for the new branch are pending. No test pass or boot success is claimed.
+
+### Remaining issues
+1. The BIOS triple fault itself remains unresolved; the new first-fault annotations must be read from the next boot-test run to attribute the faulting vector and RIP.
+2. The x86-64 baseline gate (PR #81) and rootfs/runner work (PRs #78/#79) remain open.
+3. AYUI DRM/KMS bare-metal backend, least-privilege desktop sessions, AOSIN package trust, and the network platform (discovery, secure transport, distributed execution) remain unimplemented in master.
+
+### Next run priorities
+1. Read the first-fault annotations from the next BIOS boot-test run and attribute the triple fault to its exact vector and RIP.
+2. Evaluate PR #84's merge once its checks are re-run with this stack.
+3. Keep the strict /linux read-only invariant and the x86-64 baseline gate strict.
+
+
+## 2026-12-10 run 11 follow-up — Repair the stacked QEMU diagnostics branch CI regression
+
+### Exact-head CI inspection
+- PR #84's exact head `6cb31b70b4fbe36e7eb80e3062e5ad73e197763e` passed Userland Validation (run #48227248381). Its image workflow built the images successfully, then failed in the BIOS/UEFI boot-test step (run #48227248393); UEFI was not established as successful.
+- PR #85's exact head `46cf13010a8850587d200d1b87a55cdd9628ec36` failed both Userland Validation (run #48326978421) and the image workflow (run #48326978354) at the shared `make test-shell` step. The image workflow therefore skipped image creation and QEMU boot.
+- The PR #85 patch removed the `if grep ...; then \\` line from the receipt guard but left its diagnostic body and closing `fi`. This made the Makefile recipe syntactically invalid and blocked every later regression test. This is a branch-introduced test-harness defect, not evidence about the QEMU fault or kernel.
+
+### Corrective change on `fix/qemu-first-fault-diagnostics-20261209`
+- Restored the complete fail-closed receipt scan in `Makefile:test-shell`, retaining the new `test-qemu-fault-diagnostics.sh` invocation.
+- Restored the Makefile's descriptive header, which was unintentionally removed by the PR #85 patch.
+- The change is an ordinary commit on the existing PR branch; no force update, branch deletion, merge, or `/linux` modification was performed.
+
+### Validation status
+- Source-level diagnosis is confirmed by comparing PR #84 and PR #85 Makefile contents and the failed Actions job step sequence.
+- No local full build or QEMU execution was available in this connector-only run. The corrective commit must be validated by the newly triggered exact-head Userland Validation and image/boot workflows. No CI pass or boot success is claimed yet.
+- The new QEMU first-fault regression and annotations have not yet been exercised by a successful CI shell suite or a new BIOS trace.
+
+### Remaining issues
+1. Inspect the corrective commit's exact-head Userland Validation and image/boot runs; confirm `make test-shell` passes before interpreting later steps.
+2. If image creation succeeds, read the first-fault annotations from the BIOS trace and attribute the failure to the actual vector and RIP; do not infer a fault location from fixture-only tests.
+3. Keep PR #84/#85 draft and unmerged until the full validation path is evaluated.
+4. Preserve the strict `/linux` read-only boundary and x86-64 baseline checks. AYUI DRM/KMS, least-privilege session separation, production package trust, and the network platform remain separate unfinished work.
+
+### Next run priorities
+1. Review the exact-head CI results for the corrective Makefile commit.
+2. If the QEMU diagnostics regression passes, use the real BIOS trace to identify the first faulting vector/RIP and design a narrowly scoped fix with a regression test.
+3. Only after the boot baseline is stable, resume AYUI least-privilege session and DRM/KMS work.
+
+
+### CI regression prevention — Keep the boot-readiness fixture aligned with interrupt tracing
+- A second exact compatibility check was found before the first corrected CI run completed: `scripts/test-qemu-boot-readiness.sh` still asserted the old default flags `guest_errors,cpu_reset` in both the QEMU argument list and fake trace. PR #85 intentionally changes the default to `int,guest_errors,cpu_reset`.
+- Updated both assertions to require the new interrupt-tracing flag while retaining the existing compositor-readiness and mandatory-UEFI checks.
+- This is a test-fixture alignment change only; it does not weaken boot readiness or alter runtime behavior.
+- The new commit triggers another exact-head validation run. The preceding run may still report the stale fixture failure because it is pinned to its original commit; the newest head is authoritative.
+
+
+### Diagnostic correctness follow-up — distinguish CPU exceptions from hardware IRQs
+- A review of QEMU's x86 `-d int` format found that a plain first-`v=` search is not sufficient: the stream contains ordinary hardware interrupts as well as exceptions, and the `i=` field identifies software `INT` instructions rather than marking all exceptions. QEMU emits a separate `check_exception old: ... new ...` record for exception processing. References: [QEMU x86 exception helper](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-master-dev/target/i386/excp_helper.c) and [QEMU x86 interrupt trace formatting](https://android.googlesource.com/platform/external/qemu/+/38f88f56cc69335359d77fc866c8c4fe50216bad/target/i386/op_helper.c).
+- Updated `annotate_first_fault` to pair each `check_exception` record with its following `v=` register record. Hardware IRQ records that precede the first CPU exception are now ignored, preventing a timer/device interrupt from being mislabeled as the boot fault.
+- Expanded `test-qemu-fault-diagnostics.sh` with a realistic fixture where a hardware IRQ appears before a general-protection exception and a subsequent double fault; the regression requires the first reported exception to be vector `0x0d` at RIP `0xffffffff81001234`, preserves the later exception, and checks reset-only/no-exception handling.
+- Local isolated validation: the fixture regression passed; `bash -n` passed for the isolated regression script and the copied annotator function; executing the annotator emitted the expected exception vectors/RIP and reset EIP. The repository-wide `make test-shell`, kernel/image build, and QEMU boot matrix have not been run locally.
+- Latest exact-head GitHub Actions runs for commit `501425e7adbb40a4933f5fe380e3371a0884f41e`: Userland Validation run #48476131542 and image/boot run #48476131460 were in progress when this entry was prepared. Older intermediate-head failures are not evidence about this final code head.
+
+### Remaining diagnostic boundary
+- The PR #84 BIOS artifact had an empty serial log and a QEMU debug file containing only reset snapshots at `EIP=0000fff0` followed by `Triple fault`; it had no exception records because that run did not enable `int` tracing. This is the firmware reset vector, not an identified faulting instruction.
+- The new PR #85 trace is needed to capture the actual first exception and RIP. Do not change the boot path based on the reset-vector snapshots alone.
+
+
+### CI progress update — final code head `501425e7adbb40a4933f5fe380e3371a0884f41e`
+- Userland Validation run #48476131542: `make test-shell` **PASS**, repository-boundary verification **PASS**, and Cargo metadata validation **PASS**. Rust workspace tests were still running at the last poll; release build and expected-binary verification remain pending.
+- The duplicate push-triggered Userland Validation run #48476138815 reached the same state: shell/C regressions, `/linux` boundary, and Cargo metadata all **PASS**; Rust tests still running.
+- Full image/boot run #48476131460 completed dependency installation and was building the Limine host utility. Kernel/image construction, QEMU BIOS/UEFI, and release-artifact validation had not yet run.
+- These are checks on code commit `501425e`. The later branch head `9cc06ab` only appends this development-log update and does not change code.
+- The intermediate run #48475792392 failed at `make test-shell` before this final fixture alignment. Do not use that older failure as the status of the current code head.
+
+
+### CI progress update — Rust workspace tests passed
+- Userland Validation run #48476131542 on code commit `501425e`: shell/C regression suite **PASS**; repository-boundary check **PASS**; Cargo metadata validation **PASS**; Rust workspace tests **PASS**. The release build of all Rust userland binaries was still running; expected-binary verification had not started.
+- Full image/boot run #48476131460: dependency installation, Limine host utility build, and the strict `/linux` pre-build integrity check **PASS**; Rust workspace tests were still running. Image creation and BIOS/UEFI boot tests had not started.
+- No complete Userland Validation or image/boot workflow pass is claimed until the remaining steps finish.

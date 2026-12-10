@@ -103,6 +103,7 @@ test-shell:
 	@bash ./scripts/test-build-iso-safety.sh
 	@bash ./scripts/test-rootfs-layout-validator.sh
 	@bash ./scripts/test-qemu-runner-invocation.sh
+	@bash ./scripts/test-qemu-fault-diagnostics.sh
 	@bash ./scripts/test-qemu-boot-readiness.sh
 	@bash ./scripts/test-kernel-config-requirements.sh
 	@bash ./scripts/test-docs-build-contract.sh
