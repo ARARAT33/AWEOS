@@ -1,3 +1,4 @@
+# AWEOS AI Development Log
 
 ## 2026-11-12 — Rootfs regression and ISO-build stack integration
 
@@ -544,3 +545,32 @@
 1. Read the first-fault annotations from the next BIOS boot-test run and attribute the triple fault to its exact vector and RIP.
 2. Evaluate PR #84's merge once its checks are re-run with this stack.
 3. Keep the strict /linux read-only invariant and the x86-64 baseline gate strict.
+
+
+## 2026-12-10 run 11 follow-up — Repair the stacked QEMU diagnostics branch CI regression
+
+### Exact-head CI inspection
+- PR #84's exact head `6cb31b70b4fbe36e7eb80e3062e5ad73e197763e` passed Userland Validation (run #48227248381). Its image workflow built the images successfully, then failed in the BIOS/UEFI boot-test step (run #48227248393); UEFI was not established as successful.
+- PR #85's exact head `46cf13010a8850587d200d1b87a55cdd9628ec36` failed both Userland Validation (run #48326978421) and the image workflow (run #48326978354) at the shared `make test-shell` step. The image workflow therefore skipped image creation and QEMU boot.
+- The PR #85 patch removed the `if grep ...; then \\` line from the receipt guard but left its diagnostic body and closing `fi`. This made the Makefile recipe syntactically invalid and blocked every later regression test. This is a branch-introduced test-harness defect, not evidence about the QEMU fault or kernel.
+
+### Corrective change on `fix/qemu-first-fault-diagnostics-20261209`
+- Restored the complete fail-closed receipt scan in `Makefile:test-shell`, retaining the new `test-qemu-fault-diagnostics.sh` invocation.
+- Restored the Makefile's descriptive header, which was unintentionally removed by the PR #85 patch.
+- The change is an ordinary commit on the existing PR branch; no force update, branch deletion, merge, or `/linux` modification was performed.
+
+### Validation status
+- Source-level diagnosis is confirmed by comparing PR #84 and PR #85 Makefile contents and the failed Actions job step sequence.
+- No local full build or QEMU execution was available in this connector-only run. The corrective commit must be validated by the newly triggered exact-head Userland Validation and image/boot workflows. No CI pass or boot success is claimed yet.
+- The new QEMU first-fault regression and annotations have not yet been exercised by a successful CI shell suite or a new BIOS trace.
+
+### Remaining issues
+1. Inspect the corrective commit's exact-head Userland Validation and image/boot runs; confirm `make test-shell` passes before interpreting later steps.
+2. If image creation succeeds, read the first-fault annotations from the BIOS trace and attribute the failure to the actual vector and RIP; do not infer a fault location from fixture-only tests.
+3. Keep PR #84/#85 draft and unmerged until the full validation path is evaluated.
+4. Preserve the strict `/linux` read-only boundary and x86-64 baseline checks. AYUI DRM/KMS, least-privilege session separation, production package trust, and the network platform remain separate unfinished work.
+
+### Next run priorities
+1. Review the exact-head CI results for the corrective Makefile commit.
+2. If the QEMU diagnostics regression passes, use the real BIOS trace to identify the first faulting vector/RIP and design a narrowly scoped fix with a regression test.
+3. Only after the boot baseline is stable, resume AYUI least-privilege session and DRM/KMS work.
