@@ -1,3 +1,4 @@
+# AWEOS Build System
 # Canonical interface for the currently implemented AWEOS userland.
 # IMPORTANT: /linux is a vendored, strictly read-only kernel tree.
 
@@ -90,6 +91,7 @@ test-rust:
 
 test-shell:
 	@set -euo pipefail; \
+	if grep -nH '^successfully downloaded text file (SHA: ' README.md docs/AI-DEVELOPMENT-LOG.md scripts/*.sh; then \
 		echo "ERROR: downloaded-file receipt metadata must not be committed as source text." >&2; exit 1; \
 	fi
 	@set -euo pipefail; \
