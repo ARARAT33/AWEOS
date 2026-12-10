@@ -574,3 +574,10 @@
 1. Review the exact-head CI results for the corrective Makefile commit.
 2. If the QEMU diagnostics regression passes, use the real BIOS trace to identify the first faulting vector/RIP and design a narrowly scoped fix with a regression test.
 3. Only after the boot baseline is stable, resume AYUI least-privilege session and DRM/KMS work.
+
+
+### CI regression prevention — Keep the boot-readiness fixture aligned with interrupt tracing
+- A second exact compatibility check was found before the first corrected CI run completed: `scripts/test-qemu-boot-readiness.sh` still asserted the old default flags `guest_errors,cpu_reset` in both the QEMU argument list and fake trace. PR #85 intentionally changes the default to `int,guest_errors,cpu_reset`.
+- Updated both assertions to require the new interrupt-tracing flag while retaining the existing compositor-readiness and mandatory-UEFI checks.
+- This is a test-fixture alignment change only; it does not weaken boot readiness or alter runtime behavior.
+- The new commit triggers another exact-head validation run. The preceding run may still report the stale fixture failure because it is pinned to its original commit; the newest head is authoritative.
