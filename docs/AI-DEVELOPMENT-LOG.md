@@ -593,3 +593,11 @@
 ### Remaining diagnostic boundary
 - The PR #84 BIOS artifact had an empty serial log and a QEMU debug file containing only reset snapshots at `EIP=0000fff0` followed by `Triple fault`; it had no exception records because that run did not enable `int` tracing. This is the firmware reset vector, not an identified faulting instruction.
 - The new PR #85 trace is needed to capture the actual first exception and RIP. Do not change the boot path based on the reset-vector snapshots alone.
+
+
+### CI progress update — final code head `501425e7adbb40a4933f5fe380e3371a0884f41e`
+- Userland Validation run #48476131542: `make test-shell` **PASS**, repository-boundary verification **PASS**, and Cargo metadata validation **PASS**. Rust workspace tests were still running at the last poll; release build and expected-binary verification remain pending.
+- The duplicate push-triggered Userland Validation run #48476138815 reached the same state: shell/C regressions, `/linux` boundary, and Cargo metadata all **PASS**; Rust tests still running.
+- Full image/boot run #48476131460 completed dependency installation and was building the Limine host utility. Kernel/image construction, QEMU BIOS/UEFI, and release-artifact validation had not yet run.
+- These are checks on code commit `501425e`. The later branch head `9cc06ab` only appends this development-log update and does not change code.
+- The intermediate run #48475792392 failed at `make test-shell` before this final fixture alignment. Do not use that older failure as the status of the current code head.
