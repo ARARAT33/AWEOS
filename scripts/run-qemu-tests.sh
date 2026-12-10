@@ -31,15 +31,27 @@ annotate_log_tail() {
 
 # Emit the FIRST faulting events from the emulator debug trace. A triple fault
 # makes QEMU print a full register dump, so a tail-only view drowns the root
-# cause in reset noise. The first interrupt/exception record carries the
+# cause in reset noise. The first exception record carries the
 # faulting vector and RIP, and the first CPU-reset record carries the EIP at
 # reset; annotating those first records keeps the diagnosis fail-closed.
 annotate_first_fault() {
     local debuglog="$1" label="$2"
     [ -f "${debuglog}" ] || return 0
 
+    # QEMU's -d int stream also contains ordinary hardware IRQs. Only pair
+    # a check_exception record with its following v= record so the first
+    # reported location is a CPU exception, not a timer/device interrupt.
     local first_exceptions
-    first_exceptions="$(grep -m 5 -E 'v=[0-9a-fA-F]+' "${debuglog}" | cut -c1-200 || true)"
+    first_exceptions="$(awk '
+        /check_exception old:/ { pending = $0; next }
+        pending != "" && /v=[0-9a-fA-F]+/ {
+            print pending
+            print $0
+            pending = ""
+            count++
+            if (count >= 5) exit
+        }
+    ' "${debuglog}" | cut -c1-200 || true)"
     if [ -n "${first_exceptions}" ]; then
         while IFS= read -r line; do
             [ -n "${line}" ] || continue
