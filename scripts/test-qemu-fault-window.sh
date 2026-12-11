@@ -57,4 +57,20 @@ if bash "$HELPER" "$tmp/high.log" 0x0 >/dev/null 2>&1; then
     fail "zero-byte window unexpectedly passed"
 fi
 
+
+# The helper must fail closed with an explicit diagnostic when python3 is
+# unavailable, instead of an opaque exit status in the middle of a boot
+# diagnosis. Only the helper's own tools remain on PATH.
+stub_bin="$tmp/nopython3-bin"
+mkdir -p "$stub_bin"
+for tool in awk sed head; do
+    ln -s "$(command -v "$tool")" "$stub_bin/$tool" || fail "cannot stage $tool"
+done
+bash_bin="$(command -v bash)"
+if out="$(env -i PATH="$stub_bin" "$bash_bin" "$HELPER" "$tmp/trace.log" 2>&1)"; then
+    fail "helper unexpectedly produced a window without python3: $out"
+fi
+grep -q 'python3 is required' <<< "$out" \
+    || fail "missing python3 produced an unclear failure: $out"
+
 echo "PASS: QEMU first-exception address windows are bounded, IRQ-safe, and fail-closed."
