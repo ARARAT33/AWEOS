@@ -94,7 +94,7 @@ capture_calls="$(grep -c 'capture_fault_disassembly "${mode}"' "$RUNNER")"
 
 grep -q -- '-dfilter' "$RUNNER" || fail "runner does not filter instruction tracing to the fault address."
 grep -q 'in_asm' "$RUNNER" || fail "runner does not request QEMU instruction disassembly."
-grep -Fq 'timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \\' "$RUNNER" || fail "targeted QEMU command continuation is malformed."
-grep -Fq '        -dfilter "${filter_range}" \\' "$RUNNER" || fail "QEMU address filter is not continued into the command."
+grep -Fq 'timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \' "$RUNNER" || fail "targeted QEMU command continuation is malformed."
+grep -Fq '        -dfilter "${filter_range}" \' "$RUNNER" || fail "QEMU address filter is not continued into the command."
 
 echo "PASS: QEMU first-fault diagnostics extraction is fail-closed and surfaced correctly."
