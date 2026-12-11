@@ -86,4 +86,13 @@ empty_scan="$(awk '
     }
 ' "$tmp/empty-debug.log" || true)"
 [ -z "$empty_scan" ] || fail "IRQ/reset-only fixture unexpectedly matched the exception pattern."
+grep -q 'qemu-fault-window.sh' "$RUNNER" \
+    || fail "runner does not use the bounded fault-window helper."
+
+capture_calls="$(grep -c 'capture_fault_disassembly "${mode}"' "$RUNNER")"
+[ "$capture_calls" -ge 4 ] || fail "expected targeted disassembly on every QEMU failure path (found $capture_calls)."
+
+grep -q -- '-dfilter' "$RUNNER" || fail "runner does not filter instruction tracing to the fault address."
+grep -q 'in_asm' "$RUNNER" || fail "runner does not request QEMU instruction disassembly."
+
 echo "PASS: QEMU first-fault diagnostics extraction is fail-closed and surfaced correctly."

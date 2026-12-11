@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
 BUILD_DIR="${1:-build}"
 ISO_PATH="${BUILD_DIR}/AWEOS-x86_64.iso"
 BIOS_LOG="${BUILD_DIR}/qemu-bios.log"
@@ -71,6 +73,52 @@ annotate_first_fault() {
     fi
 }
 
+
+# Re-run a failed boot with instruction disassembly filtered to the first
+# CPU-exception PC. This keeps the diagnostic artifact bounded while exposing
+# the exact instruction bytes/mnemonic at the first fault.
+capture_fault_disassembly() {
+    local mode="$1" debuglog="$2"
+    shift 2
+
+    local fault_info fault_pc filter_range fault_pc_hex
+    local disasm_log serial_log rc
+    if ! fault_info="$(bash "${SCRIPT_DIR}/qemu-fault-window.sh" "${debuglog}")"; then
+        echo "::warning::AWEOS ${mode} instruction trace skipped: no trustworthy first-exception PC."
+        return 0
+    fi
+    read -r fault_pc filter_range <<< "${fault_info}"
+    fault_pc_hex="${fault_pc#0x}"
+    disasm_log="${BUILD_DIR}/qemu-${mode,,}-disasm.log"
+    serial_log="${BUILD_DIR}/qemu-${mode,,}-disasm-serial.log"
+
+    echo "AWEOS ${mode} targeted instruction trace: PC=${fault_pc}, filter=${filter_range}"
+    rm -f -- "${disasm_log}" "${serial_log}"
+    set +e
+    timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \\
+        -dfilter "${filter_range}" \\
+        -d "${AWEOS_QEMU_DISASM_FLAGS:-in_asm}" \\
+        -D "${disasm_log}" >"${serial_log}" 2>&1
+    rc=$?
+    set -e
+    echo "AWEOS ${mode} targeted instruction trace exited with status ${rc}."
+
+    if [ -s "${disasm_log}" ]; then
+        local matching_instructions
+        matching_instructions="$(grep -n -i -F -B 8 -A 8 -- "${fault_pc_hex}" "${disasm_log}" | head -n 80 || true)"
+        if [ -n "${matching_instructions}" ]; then
+            while IFS= read -r line; do
+                [ -n "${line}" ] || continue
+                echo "::error::AWEOS ${mode} faulting instruction context: ${line}"
+            done <<< "${matching_instructions}"
+        else
+            echo "::warning::AWEOS ${mode} filtered disassembly contains no exact PC string; inspect the artifact."
+        fi
+    else
+        echo "::warning::AWEOS ${mode} targeted disassembly log is empty; inspect its serial diagnostic artifact."
+    fi
+}
+
 test_boot() {
     local mode="$1"
     local logfile="$2"
@@ -94,6 +142,7 @@ test_boot() {
     if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 124 ]; then
         echo "FAIL: QEMU exited with status ${rc} during ${mode} boot." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        capture_fault_disassembly "${mode}" "${debuglog}" "$@"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -102,6 +151,7 @@ test_boot() {
     grep -q "AWEOS ROOTFS READY: mode=" "${logfile}" || {
         echo "FAIL: root filesystem did not reach its init hand-off marker in ${mode} mode." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        capture_fault_disassembly "${mode}" "${debuglog}" "$@"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -110,6 +160,7 @@ test_boot() {
     if grep -qiE "kernel panic|unable to mount root fs|VFS: Cannot open root device" "${logfile}"; then
         echo "FAIL: kernel/root-filesystem failure detected in ${mode} log." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        capture_fault_disassembly "${mode}" "${debuglog}" "$@"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -123,6 +174,7 @@ test_boot() {
     else
         echo "FAIL: AYUI compositor did not submit its first frame in ${mode} mode; rootfs hand-off alone is not desktop readiness." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        capture_fault_disassembly "${mode}" "${debuglog}" "$@"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1

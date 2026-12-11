@@ -607,3 +607,53 @@
 - Userland Validation run #48476131542 on code commit `501425e`: shell/C regression suite **PASS**; repository-boundary check **PASS**; Cargo metadata validation **PASS**; Rust workspace tests **PASS**. The release build of all Rust userland binaries was still running; expected-binary verification had not started.
 - Full image/boot run #48476131460: dependency installation, Limine host utility build, and the strict `/linux` pre-build integrity check **PASS**; Rust workspace tests were still running. Image creation and BIOS/UEFI boot tests had not started.
 - No complete Userland Validation or image/boot workflow pass is claimed until the remaining steps finish.
+
+
+## 2026-12-11 run 12 — Capture bounded instruction disassembly at the first BIOS exception
+
+### Repository and CI state inspected
+- Current default branch at the start of this run: `master`, commit `633d7f52ce57c9a9a0f686272e912727871bf6d3`.
+- PR #85 (QEMU first-fault annotations) and PR #87 (the self-contained Armenian project dashboard) are merged. PR #86 remains an open documentation-only PR; PR #81 remains an older draft x86-64 ISA gate.
+- The latest Safe branch integration run, #48680727546, completed successfully on the current master commit.
+- The latest full image workflow, #48635436916, ran on merge commit `24ef230d950da75e328b8e2e213e5e27b7182d30`. Its image build and all pre-boot checks passed; the BIOS boot test failed. The matching Userland Validation run #48635437406 passed.
+
+### First-fault evidence recovered from the actual Actions artifact
+- Downloaded and inspected artifact `aweos-build-and-boot-diagnostics` (artifact ID `16453265647`).
+- QEMU BIOS reached long mode and then raised `#UD` (vector `0x06`) at physical PC/RIP `0x0000000003cf5ec7`.
+- Exception delivery then raised `#GP` (vector `0x0d`) with error code `0x0032` at the same PC, followed by `#DF` (vector `0x08`) and a triple fault.
+- At the first exception, QEMU reported IDT base `0x3d01050`, IDT limit `0x1ff`, GDT base `0x3d01010`, and GDT limit `0x2f`. Error code `0x32` is consistent with a protection fault while dispatching IDT vector 6; it does not yet identify whether the gate descriptor, selector, or handler target is malformed.
+- A hardware timer interrupt (`Servicing hardware INT=0x08`) immediately precedes the exception trace. It is not the first fault and is correctly excluded by the exception-pair parser.
+- The workflow stops after the BIOS failure, so UEFI was not attempted in this run. The rootfs hand-off marker was not reached; no desktop readiness is claimed.
+
+### Changes on `fix/qemu-fault-disassembly-20261211`
+- Added `scripts/qemu-fault-window.sh`: extracts the first CPU exception PC only from a `check_exception`/`v=` pair and computes a bounded, overflow-safe address window using Python's standard library. IRQ-only, malformed, missing, and invalid-window inputs fail closed.
+- Updated `scripts/run-qemu-tests.sh`: after a boot failure with a trustworthy exception PC, reruns the same QEMU command with `-d in_asm` and `-dfilter` limited to the fault window. The targeted disassembly and its serial output are saved separately; diagnostic failure does not hide or replace the original boot failure.
+- Expanded `scripts/test-qemu-fault-diagnostics.sh` to require the targeted trace on each QEMU failure path.
+- Added `scripts/test-qemu-fault-window.sh` with low-address, high-canonical-address, IRQ-only, missing-file, malformed-PC, and zero-window fixtures.
+- Wired the new regression into `make test-shell` and added the disassembly outputs to the GitHub Actions summary/artifact.
+
+### Changed files
+- `scripts/qemu-fault-window.sh` (new)
+- `scripts/test-qemu-fault-window.sh` (new)
+- `scripts/run-qemu-tests.sh`
+- `scripts/test-qemu-fault-diagnostics.sh`
+- `Makefile`
+- `.github/workflows/build-aweos-x86_64.yml`
+- `docs/AI-DEVELOPMENT-LOG.md`
+
+### Validation and limitations
+- The new helper is designed to run under the existing Ubuntu GitHub Actions environment; local fixture tests and Bash syntax checks are required before treating this change as validated.
+- No kernel source under `/linux` is changed. No boot configuration, kernel flags, storage, partition, or user-data behavior is modified.
+- No local kernel/ISO/QEMU build is claimed. Exact-head GitHub Actions must validate the helper and capture the targeted instruction block.
+
+### Remaining issues
+1. The BIOS `#UD` at `0x3cf5ec7` remains unresolved; the exact instruction bytes/mnemonic are not yet available.
+2. The `#GP` error code points toward exception-gate delivery for vector 6, but the IDT contents and handler address have not been decoded.
+3. UEFI boot remains untested in the failing workflow because BIOS failure aborts the sequential matrix.
+4. AYUI's current Winit-based compositor, root-privileged init session, production AOSIN trust, and secure distributed network platform remain incomplete production capabilities.
+
+### Next run priorities
+1. Inspect the new exact-head BIOS disassembly artifact and identify the instruction at `0x3cf5ec7`.
+2. Determine whether the faulting code belongs to the Limine hand-off, Linux decompressor, or early kernel, then map it to source/symbols before making a boot-path change.
+3. Decode the IDT vector-6 gate and handler target from the captured QEMU state if the disassembly alone does not identify the fault.
+4. Separate BIOS and UEFI boot checks so a BIOS failure does not suppress UEFI evidence, without weakening either readiness gate.
