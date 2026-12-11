@@ -26,6 +26,9 @@ exception_line="$(awk '
 pc_hex="$(sed -nE 's/.*pc=([[:xdigit:]]+).*/\1/p' <<< "$exception_line" | head -n 1)"
 [[ "$pc_hex" =~ ^[[:xdigit:]]{1,16}$ ]] || fail "first CPU exception has no valid 64-bit pc= field"
 
+command -v python3 >/dev/null 2>&1 \
+    || fail "python3 is required for the bounded fault-window computation"
+
 python3 - "$pc_hex" "$window_bytes" <<'PY'
 import re
 import sys

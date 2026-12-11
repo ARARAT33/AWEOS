@@ -657,3 +657,34 @@
 2. Determine whether the faulting code belongs to the Limine hand-off, Linux decompressor, or early kernel, then map it to source/symbols before making a boot-path change.
 3. Decode the IDT vector-6 gate and handler target from the captured QEMU state if the disassembly alone does not identify the fault.
 4. Separate BIOS and UEFI boot checks so a BIOS failure does not suppress UEFI evidence, without weakening either readiness gate.
+
+
+## 2026-12-11 run 2 — Fail-closed python3 dependency guard for the fault-window helper
+
+### Work inspected
+- Reviewed PR #88 head `d0d6588e44d332398c6dac91e068de33c1c338b3`, the open documentation PR #86, and the older drafts #81 and #79 before changing anything.
+- Locally re-ran the PR #88 extraction fixtures in an isolated shell sandbox: the first CPU exception (`v=0d` at `pc=ffffffff81001234`) is surfaced from a `check_exception`/`v=` pair, a preceding hardware timer IRQ is excluded, the later `v=08` record is preserved, and the first `CPU Reset ... EIP=` record is extracted. The annotator/disassembler call counts on every failure path match the regression's expectations.
+- Real defect found: `scripts/qemu-fault-window.sh` invoked `python3` with no availability check. On a host without python3 the helper exits with an opaque code 127 in the middle of a boot diagnosis, and `capture_fault_disassembly` treats any nonzero exit as "no trustworthy first-exception PC", silently skipping the targeted trace. The helper's own dependency was therefore not fail-closed.
+
+### Changes on `fix/qemu-fault-window-python3-guard-20261211` (stacked on PR #88)
+- `scripts/qemu-fault-window.sh`: an explicit `command -v python3` check now fails closed with the clear diagnostic "python3 is required for the bounded fault-window computation" before the heredoc runs.
+- `scripts/test-qemu-fault-window.sh`: new missing-python3 regression. PATH is restricted to a stub directory containing only the helper's other tools (awk, sed, head); the helper must exit nonzero AND emit the explicit python3 diagnostic, and must not emit a window. This turns the silent dependency into a tested, fail-closed contract.
+- `docs/AI-DEVELOPMENT-LOG.md`: this entry. No other files changed.
+
+### Validation and limitations
+- Local isolated sandbox verification: first-exception extraction, IRQ exclusion, reset-EIP extraction, annotator/disassembler call counts, and the python3-less fail-closed behavior all PASS. This sandbox genuinely has no python3, and the unguarded helper exited nonzero without a useful message, which is exactly the failure mode the guard and regression now close.
+- `bash -n` syntax checks pass for both modified scripts in the sandbox.
+- No kernel, ISO, or QEMU build was run locally. Exact-head GitHub Actions must confirm `make test-shell` and the new regression; no CI pass or boot success is claimed.
+
+### Remaining issues
+1. The BIOS `#UD` at `0x3cf5ec7` remains unresolved; the exact instruction bytes/mnemonic are not yet available.
+2. The `#GP` error code points toward exception-gate delivery for vector 6, but the IDT contents and handler address have not been decoded.
+3. UEFI boot remains untested in the failing workflow because BIOS failure aborts the sequential matrix.
+4. AYUI's current Winit-based compositor, root-privileged init session, production AOSIN trust, and secure distributed network platform remain incomplete production capabilities.
+
+### Next run priorities
+1. Inspect the new exact-head BIOS disassembly artifact and identify the instruction at `0x3cf5ec7`.
+2. Determine whether the faulting code belongs to the Limine hand-off, Linux decompressor, or early kernel, then map it to source/symbols before making a boot-path change.
+3. Decode the IDT vector-6 gate and handler target from the captured QEMU state if the disassembly alone does not identify the fault.
+4. Separate BIOS and UEFI boot checks so a BIOS failure does not suppress UEFI evidence, without weakening either readiness gate.
+5. Refresh PR #86's branch onto the current master so the documentation PR does not drift further behind.
