@@ -95,9 +95,9 @@ capture_fault_disassembly() {
     echo "AWEOS ${mode} targeted instruction trace: PC=${fault_pc}, filter=${filter_range}"
     rm -f -- "${disasm_log}" "${serial_log}"
     set +e
-    timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \\
-        -dfilter "${filter_range}" \\
-        -d "${AWEOS_QEMU_DISASM_FLAGS:-in_asm}" \\
+    timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \
+        -dfilter "${filter_range}" \
+        -d "${AWEOS_QEMU_DISASM_FLAGS:-in_asm}" \
         -D "${disasm_log}" >"${serial_log}" 2>&1
     rc=$?
     set -e
