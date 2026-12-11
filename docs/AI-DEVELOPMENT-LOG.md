@@ -619,7 +619,7 @@
 
 ### First-fault evidence recovered from the actual Actions artifact
 - Downloaded and inspected artifact `aweos-build-and-boot-diagnostics` (artifact ID `16453265647`).
-- QEMU BIOS reached long mode and then raised `#UD` (vector `0x06`) at physical PC/RIP `0x0000000003cf5ec7`.
+- QEMU BIOS reached long mode and then raised `#UD` (vector `0x06`) at guest linear PC/RIP `0x0000000003cf5ec7`.
 - Exception delivery then raised `#GP` (vector `0x0d`) with error code `0x0032` at the same PC, followed by `#DF` (vector `0x08`) and a triple fault.
 - At the first exception, QEMU reported IDT base `0x3d01050`, IDT limit `0x1ff`, GDT base `0x3d01010`, and GDT limit `0x2f`. Error code `0x32` is consistent with a protection fault while dispatching IDT vector 6; it does not yet identify whether the gate descriptor, selector, or handler target is malformed.
 - A hardware timer interrupt (`Servicing hardware INT=0x08`) immediately precedes the exception trace. It is not the first fault and is correctly excluded by the exception-pair parser.

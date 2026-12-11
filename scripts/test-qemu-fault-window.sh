@@ -10,7 +10,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # A timer IRQ appears first, but it is not a CPU exception. The first
-# check_exception/v= pair is #UD at the physical PC reported by QEMU.
+# check_exception/v= pair is #UD at the guest linear PC reported by QEMU.
 cat > "$tmp/trace.log" <<'EOF'
 Servicing hardware INT=0x08
      0: v=08 e=0000 i=0 cpl=0 IP=0010:0000000000001000 pc=0000000000001000
