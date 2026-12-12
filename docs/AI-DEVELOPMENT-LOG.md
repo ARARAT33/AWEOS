@@ -725,8 +725,8 @@
 - `docs/AI-DEVELOPMENT-LOG.md`
 
 ### Validation status
-- Local isolated fixture runs passed for the new early-kernel ISA verifier, host-runtime guard, and BIOS/UEFI workflow matrix. The exact-head Userland Validation push run #48933740887 has passed `make test-shell`, repository-boundary validation, Cargo metadata validation, and Rust workspace tests; release-binary compilation was still running at the last check.
-- The exact-head image push run #48933740933 has passed the host-runtime preflight, Limine host-tool build, and the pre-build `/linux` read-only check; its Rust workspace tests were still running. The matching PR event run #48933746370 was also in progress. The image/kernel build, ISA scan, ISO validation, BIOS boot, and UEFI boot have not yet completed, so no boot result is claimed.
+- Local isolated fixture runs passed for the new early-kernel ISA verifier, host-runtime guard, and BIOS/UEFI workflow matrix. The Userland Validation push run #48933740887 for code commit `5d201c5` (the parent of this documentation-only log update) has passed `make test-shell`, repository-boundary validation, Cargo metadata validation, and Rust workspace tests; release-binary compilation was still running at the last check.
+- The image push run #48933740933 for code commit `5d201c5` has passed the host-runtime preflight, Limine host-tool build, `/linux` read-only check, Rust workspace tests, and shell/rootfs regressions; `Build AWEOS images` was still running at the last check. The matching PR event run #48933746370 was also in progress. The image/kernel build, ISA scan, ISO validation, BIOS boot, and UEFI boot have not yet completed, so no boot result is claimed. The current PR head is a documentation-only update; no code changed after `5d201c5`.
 - An initial intermediate commit failed because the GitHub tree entry accidentally stored `config-kernel.sh` as mode `100644`; this was corrected to `100755` for both directly invoked build scripts before the final head. The final tree modes were rechecked.
 - No files under `/linux` are modified. No existing branch, commit, or pull request is deleted, force-updated, or merged.
 
