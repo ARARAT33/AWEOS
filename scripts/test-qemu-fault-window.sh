@@ -57,6 +57,56 @@ if bash "$HELPER" "$tmp/high.log" 0x0 >/dev/null 2>&1; then
     fail "zero-byte window unexpectedly passed"
 fi
 
+# Early kernel boot takes many HANDLED page faults before the fatal fault.
+# The default selection must stay on the first record; the "last" selection
+# must surface the terminal record's PC instead.
+cat > "$tmp/many.log" <<'EOF'
+Servicing hardware INT=0x20
+     0: v=20 e=0000 i=0 cpl=0 IP=0010:0000000000001000 pc=0000000000001000
+check_exception old: 0xffffffff new 0xe
+     1: v=0e e=0000 i=0 cpl=0 IP=0010:ffffffff81001111 pc=ffffffff81001111 SP=0000:ffffffff87a03f38 CR2=ffff88807ff94000
+check_exception old: 0xe new 0xe
+     2: v=0e e=0000 i=0 cpl=0 IP=0010:ffffffff81002222 pc=ffffffff81002222 SP=0000:ffffffff87a03f38 CR2=ffff8880525b8ff8
+check_exception old: 0xe new 0xe
+     3: v=0e e=0002 i=0 cpl=0 IP=0010:ffffffff8717c593 pc=ffffffff8717c593 SP=0000:ffffffff87a03d10 CR2=ffff8b3c788bc000
+EOF
+
+result="$(bash "$HELPER" "$tmp/many.log")"
+case "$result" in
+    0xffffffff81001111*) : ;;
+    *) fail "default selection did not return the first exception PC: $result" ;;
+esac
+
+result="$(bash "$HELPER" "$tmp/many.log" 0x100 last)"
+case "$result" in
+    0xffffffff8717c593*) : ;;
+    *) fail "'last' selection did not return the terminal exception PC: $result" ;;
+esac
+
+# IRQs interleaved between exceptions must not change the terminal record.
+cat > "$tmp/many-irq.log" <<'EOF'
+check_exception old: 0xffffffff new 0xe
+     1: v=0e e=0000 i=0 cpl=0 IP=0010:ffffffff81001111 pc=ffffffff81001111 CR2=ffff88807ff94000
+Servicing hardware INT=0x20
+     0: v=20 e=0000 i=0 cpl=0 IP=0010:0000000000001000 pc=0000000000001000
+check_exception old: 0xe new 0xe
+     2: v=0e e=0002 i=0 cpl=0 IP=0010:ffffffff8717c593 pc=ffffffff8717c593 CR2=ffff8b3c788bc000
+EOF
+result="$(bash "$HELPER" "$tmp/many-irq.log" 0x100 last)"
+case "$result" in
+    0xffffffff8717c593*) : ;;
+    *) fail "'last' selection was confused by an interleaved hardware IRQ: $result" ;;
+esac
+
+# An invalid selection must fail closed.
+if bash "$HELPER" "$tmp/high.log" 0x100 middle >/dev/null 2>&1; then
+    fail "invalid selection unexpectedly passed"
+fi
+
+# A trace with no exception records must fail closed in both selections.
+if bash "$HELPER" "$tmp/irq-only.log" 0x100 last >/dev/null 2>&1; then
+    fail "IRQ-only trace unexpectedly produced a window with 'last' selection"
+fi
 
 # The helper must fail closed with an explicit diagnostic when python3 is
 # unavailable, instead of an opaque exit status in the middle of a boot
@@ -73,4 +123,4 @@ fi
 grep -q 'python3 is required' <<< "$out" \
     || fail "missing python3 produced an unclear failure: $out"
 
-echo "PASS: QEMU first-exception address windows are bounded, IRQ-safe, and fail-closed."
+echo "PASS: QEMU first/terminal-exception address windows are bounded, IRQ-safe, and fail-closed."

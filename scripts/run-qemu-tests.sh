@@ -31,11 +31,15 @@ annotate_log_tail() {
     done
 }
 
-# Emit the FIRST faulting events from the emulator debug trace. A triple fault
-# makes QEMU print a full register dump, so a tail-only view drowns the root
-# cause in reset noise. The first exception record carries the
+# Emit the FIRST and TERMINAL faulting events from the emulator debug trace.
+# A triple fault makes QEMU print a full register dump, so a tail-only view
+# drowns the root cause in reset noise. The first exception record carries the
 # faulting vector and RIP, and the first CPU-reset record carries the EIP at
 # reset; annotating those first records keeps the diagnosis fail-closed.
+# Early kernel boot also legitimately takes many HANDLED page faults (demand
+# mapping, KASLR probing), so the first records can be benign while the
+# terminal exception records carry the fatal vector/RIP/CR2. The terminal
+# records are annotated as well so the actual fault is always visible.
 annotate_first_fault() {
     local debuglog="$1" label="$2"
     [ -f "${debuglog}" ] || return 0
@@ -63,6 +67,24 @@ annotate_first_fault() {
         echo "::error::AWEOS ${label} first-fault scan found no interrupt/exception records in the debug trace."
     fi
 
+    # Terminal (last) exception records: the fatal fault after benign,
+    # handled early-boot page faults.
+    local last_exceptions
+    last_exceptions="$(awk '
+        /check_exception old:/ { pending = $0; next }
+        pending != "" && /v=[0-9a-fA-F]+/ {
+            print pending
+            print $0
+            pending = ""
+        }
+    ' "${debuglog}" | tail -n 10 | cut -c1-200 || true)"
+    if [ -n "${last_exceptions}" ]; then
+        while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            echo "::error::AWEOS ${label} terminal faulting record: ${line}"
+        done <<< "${last_exceptions}"
+    fi
+
     local first_reset
     first_reset="$(grep -m 2 -E 'CPU Reset.*EIP=' "${debuglog}" | cut -c1-200 || true)"
     if [ -n "${first_reset}" ]; then
@@ -74,17 +96,25 @@ annotate_first_fault() {
 }
 
 
-# Re-run a failed boot with instruction disassembly filtered to the first
-# CPU-exception PC. This keeps the diagnostic artifact bounded while exposing
-# the exact instruction bytes/mnemonic at the first fault.
+# Re-run a failed boot with instruction disassembly filtered to a CPU-exception
+# PC. This keeps the diagnostic artifact bounded while exposing the exact
+# instruction bytes/mnemonic at the fault. When the trace carries more than a
+# handful of exceptions, early boot handled the first ones (demand mapping),
+# so the TERMINAL exception is the fatal fault and is targeted instead.
 capture_fault_disassembly() {
     local mode="$1" debuglog="$2"
     shift 2
 
     local fault_info fault_pc filter_range fault_pc_hex
-    local disasm_log serial_log rc
-    if ! fault_info="$(bash "${SCRIPT_DIR}/qemu-fault-window.sh" "${debuglog}")"; then
-        echo "::warning::AWEOS ${mode} instruction trace skipped: no trustworthy first-exception PC."
+    local exception_count selection
+    exception_count="$(grep -c 'check_exception old:' "${debuglog}" 2>/dev/null || true)"
+    if [ "${exception_count:-0}" -gt 5 ]; then
+        selection=last
+    else
+        selection=first
+    fi
+    if ! fault_info="$(bash "${SCRIPT_DIR}/qemu-fault-window.sh" "${debuglog}" 0x100 "${selection}")"; then
+        echo "::warning::AWEOS ${mode} instruction trace skipped: no trustworthy ${selection}-exception PC."
         return 0
     fi
     read -r fault_pc filter_range <<< "${fault_info}"
@@ -92,7 +122,7 @@ capture_fault_disassembly() {
     disasm_log="${BUILD_DIR}/qemu-${mode,,}-disasm.log"
     serial_log="${BUILD_DIR}/qemu-${mode,,}-disasm-serial.log"
 
-    echo "AWEOS ${mode} targeted instruction trace: PC=${fault_pc}, filter=${filter_range}"
+    echo "AWEOS ${mode} targeted instruction trace: selection=${selection} PC=${fault_pc}, filter=${filter_range}"
     rm -f -- "${disasm_log}" "${serial_log}"
     set +e
     timeout "${AWEOS_QEMU_DISASM_TIMEOUT:-20s}" "$@" \
