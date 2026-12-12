@@ -47,5 +47,7 @@ grep -Fq 'CC="$(CC) $(AWEOS_KERNEL_CPU_FLAGS)"' "$MAKEFILE" \
     || { echo "ERROR: kernel build does not pass baseline CPU flags through Kbuild." >&2; exit 1; }
 grep -Fq 'check-kernel-baseline-isa.sh' "$MAKEFILE" \
     || { echo "ERROR: kernel build does not verify the early boot ISA." >&2; exit 1; }
+grep -Fq -- '-j"$$(nproc)" bzImage' "$MAKEFILE" \
+    || { echo "ERROR: kernel build must pass the escaped shell nproc expression to Make." >&2; exit 1; }
 
 echo "PASS: required boot storage drivers are built in and kernel build enforces portable x86-64 flags without native CPU leakage."
