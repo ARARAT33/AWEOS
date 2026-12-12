@@ -747,3 +747,40 @@
 5. Design and test a least-privilege AYUI session with seat/device access before removing root execution.
 6. Integrate AOSIN with signed manifests/packages and implement the installer/updater staging backend only with rollback and destructive-operation tests.
 7. Begin the Network Platform with device identity, discovery, authenticated local peer links, and offline reconnection tests.
+
+## 2026-12-12 run 2 — Terminal-fault diagnostics for handled early-boot page faults
+
+### Exact-head CI evidence inspected
+- PR #90 head `d37ff6698aa24167fc5e4c8711e614a73344ac96` check runs: `userland` **PASS**; `build-and-boot-test` **FAIL**.
+- The latest image run (#1029) failed in "Install build dependencies" with exit code 100 after 1m 7s, before any build step. That is an apt/environment failure, not a build or boot regression.
+- The code-head image run [#48933740933](https://github.com/ARARAT33/AWEOS/actions/runs/48933740933) (commit `5d201c5`) produced decisive boot evidence from its public annotations:
+  - The x86-64 baseline fix worked past the earlier BMI2 `#UD`. Both BIOS and UEFI now start the kernel with KASLR text at `0xffffffff88xxxxxx`.
+  - The FIRST faulting records in both traces are handled page faults (`v=0e e=0000`) at kernel PCs `0xffffffff88327be0`, `0xffffffff88345c82/88`, `0xffffffff88328205` with direct-map CR2 values near or inside guest RAM; early boot legitimately handles these.
+  - The BIOS trace's TERMINAL exception record is a fatal write (`v=0e e=0002`) at `pc=0xffffffff8717c593` with `CR2=0xffff8b3c788bc000` — a direct-map address mapping ~233 GiB of physical space, far beyond the 2 GiB guest RAM. This is the first concrete fatal fault signature since the triple-fault investigation began.
+  - The UEFI trace carried 537 exception records; the first five are benign handled faults, so the fatal record is only visible at the end of the trace.
+- The targeted disassembly artifacts were empty or PC-less ("AWEOS BIOS targeted disassembly log is empty", "AWEOS UEFI filtered disassembly contains no exact PC string") because `qemu-fault-window.sh` always targets the FIRST exception PC, which in these traces is a benign handled fault. The diagnostic tooling, not the boot path, produced the empty artifacts.
+
+### Changes on `fix/qemu-terminal-fault-20261212` (stacked on PR #90 branch `fix/boot-x86-64-baseline-20261212`, head `d37ff66`)
+- `scripts/qemu-fault-window.sh`: added an optional selection argument (`first`|`last`, default `first`, backwards compatible). `last` returns the terminal check_exception/v= pair, ignoring interleaved hardware IRQs; invalid selections fail closed.
+- `scripts/run-qemu-tests.sh`:
+  - `annotate_first_fault` now also annotates the TERMINAL (last 5) exception records as "terminal faulting record" so the fatal vector/RIP/CR2 is readable directly on the run page even after hundreds of handled page faults.
+  - `capture_fault_disassembly` counts exception records and targets the terminal exception PC when the trace contains more than 5 exceptions; short traces keep the previous first-exception behavior (correct for the early-`#UD` case).
+- `scripts/test-qemu-fault-window.sh`: fixtures for terminal selection, IRQ-interleaved terminal records, invalid selection, and IRQ-only failure in both modes.
+- `scripts/test-qemu-fault-diagnostics.sh`: regression now requires terminal-record annotation and the >5-exception terminal-PC selection; a fixture asserts the terminal extraction surfaces the fatal RIP and CR2.
+- No files under `/linux` are modified. No boot flags, kernel configuration, storage, installer, or partitioning behavior is changed. No branch, commit, or pull request is deleted or force-updated.
+
+### Validation status
+- The first-record and terminal-record awk extractions were executed locally against fixtures that reproduce the observed trace shape (handled page faults followed by a fatal write with a wild CR2); both return the expected PCs.
+- Full `bash -n`/`make test-shell` and the image/boot matrix could not be run in this connector-only environment; the fixture regressions and the diagnostics behavior must be confirmed by the exact-head GitHub Actions runs. No test pass or boot success is claimed.
+
+### Remaining issues
+1. The fatal BIOS write at `pc=0xffffffff8717c593` with `CR2=0xffff8b3c788bc000` is unattributed; the next run's terminal-record annotations plus the targeted disassembly must map it to a kernel symbol before any boot-path change.
+2. A kernel writing to a direct-map address ~233 GiB beyond guest RAM suggests a bad early memory-map interpretation (e820/EFI memmap, memblock sizing, or PHYSICAL_MASK/CPUID phys-bits under `-cpu qemu64`); investigate these before touching Limine or initramfs.
+3. The run #1029 "Install build dependencies" apt failure (exit 100) is environmental; retry, and only act if it reproduces.
+4. The x86-64 baseline stack (PRs #88, #89, #90 and this PR) stays draft until the full BIOS/UEFI boot matrix passes.
+5. AYUI DRM/KMS backend, least-privilege desktop sessions, production package trust, and the network platform remain unimplemented; do not represent them as existing.
+
+### Next run priorities
+1. Read the exact-head userland and image/boot results for this branch; confirm the new fixtures pass and the terminal-fault annotations appear.
+2. Use the terminal PC's targeted disassembly to attribute the fatal write to a kernel symbol, then design a narrowly scoped boot fix with a regression test.
+3. Keep the stacked PRs draft until BIOS and UEFI each independently reach the rootfs hand-off and compositor readiness markers.
