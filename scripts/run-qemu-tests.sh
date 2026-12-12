@@ -182,7 +182,7 @@ test_boot() {
 }
 
 if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "bios" ]; then
-    test_boot "BIOS" "${BIOS_LOG}"         qemu-system-x86_64 -machine q35 -m 2048M -cdrom "${ISO_PATH}"         -display none -serial stdio -no-reboot
+    test_boot "BIOS" "${BIOS_LOG}"         qemu-system-x86_64 -machine q35 -cpu qemu64 -m 2048M -cdrom "${ISO_PATH}"         -display none -serial stdio -no-reboot
 fi
 
 if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "uefi" ]; then
@@ -201,7 +201,7 @@ if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "uefi" ]; then
 
     if [ -n "${UEFI_FIRMWARE}" ] && [ -f "${UEFI_FIRMWARE}" ]; then
         test_boot "UEFI" "${UEFI_LOG}" \
-            qemu-system-x86_64 -machine q35 -m 2048M -bios "${UEFI_FIRMWARE}" \
+            qemu-system-x86_64 -machine q35 -cpu qemu64 -m 2048M -bios "${UEFI_FIRMWARE}" \
             -cdrom "${ISO_PATH}" -display none -serial stdio -no-reboot
     else
         echo "ERROR: OVMF firmware not found; UEFI boot test is required." >&2

@@ -707,6 +707,7 @@
 - `scripts/build-rootfs.sh` now runs the host-runtime guard before copying host-linked runtime dependencies or entering the GNOME rootfs path.
 - Pin both image and userland workflows to `ubuntu-24.04`.
 - Split BIOS and UEFI into independent required Actions steps. A BIOS failure no longer suppresses the UEFI test, and the post-QEMU `/linux` integrity check runs even when a boot test fails.
+- Select QEMU's `qemu64` CPU model explicitly in both BIOS and UEFI invocations, so the baseline compatibility test cannot drift with QEMU's changing default CPU.
 - Added a workflow regression ensuring both firmware steps remain independent.
 
 ### Changed files
