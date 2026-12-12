@@ -688,3 +688,54 @@
 3. Decode the IDT vector-6 gate and handler target from the captured QEMU state if the disassembly alone does not identify the fault.
 4. Separate BIOS and UEFI boot checks so a BIOS failure does not suppress UEFI evidence, without weakening either readiness gate.
 5. Refresh PR #86's branch onto the current master so the documentation PR does not drift further behind.
+
+## 2026-12-12 run 11 — Reapply the x86-64 boot baseline and preserve both firmware results
+
+### Repository and exact-head evidence inspected
+- Continued from PR #89 head `09260019eeb47fe89fd26c5de6507883c82136e1`, stacked on PR #88. The repository default branch is `master`; its current head before this branch was `04950aa7580b43ecdf5fdfb2ea6cd26307b9aaaf`.
+- PR #89's exact-head Userland Validation run #48806956340 passed. Its full image run #48806956373 passed Rust tests, shell/rootfs regressions, image creation, and the pre-QEMU `/linux` integrity check, then failed in BIOS before the rootfs hand-off. UEFI was skipped by the sequential firmware test.
+- The actual QEMU `in_asm` artifact contains bytes `c4 e2 fb f7 ca` at guest PC `0x03cf5ec7`. GNU objdump decodes those bytes as `shrx rcx,rdx,rax` (BMI2), which is not part of the original x86-64 baseline and explains the observed `#UD` on the default qemu64 CPU model.
+- Reviewed the older PR #63 kernel-baseline work rather than repeating it blindly. Its exact-head image run #44674847343 passed the compressed-kernel BMI scan and progressed to the rootfs, but later failed in userspace; the branch is stale and its scanner did not inspect the known early identity-map routine in the full `vmlinux`.
+- Reviewed PR #79's host-runtime work. Its exact-head run #47477002365 passed the Ubuntu 24.04 host-runtime preflight and both firmware paths reached the rootfs, but PID 1 later exited through the copied glibc `accept4` syscall wrapper (syscall 288). This is a later, separate issue; no desktop success was claimed.
+- The current rootfs builder copies host `ldd` dependencies, while the current workflows used `ubuntu-latest`. The runner migration can supply amd64v3 packages and libraries, so a baseline-compiled AWEOS binary alone is not sufficient to guarantee a baseline rootfs.
+
+### Changes on `fix/boot-x86-64-baseline-20261212` (stacked on PR #89)
+- `scripts/config-kernel.sh`: disable `CONFIG_X86_NATIVE_CPU` on every configuration pass, including reused build directories, so Kbuild cannot silently add `-march=native`.
+- `Makefile`: pass explicit `-march=x86-64 -mtune=generic -mno-bmi -mno-bmi2` through Kbuild. After building, scan the full kernel's `kernel_ident_mapping_init` symbol (the early routine associated with the previous SHRX fault) and the entire compressed kernel.
+- Added `scripts/check-kernel-baseline-isa.sh` and fixture tests for baseline code, SHRX in either boot stage, a missing symbol, and malformed ELF input.
+- Added `scripts/verify-host-runtime-baseline.sh`; it rejects installed amd64v2/v3/v4 package variants and host loader/libc GNU properties above x86-64 baseline. Removed package records do not cause false positives.
+- `scripts/build-rootfs.sh` now runs the host-runtime guard before copying host-linked runtime dependencies or entering the GNOME rootfs path.
+- Pin both image and userland workflows to `ubuntu-24.04`.
+- Split BIOS and UEFI into independent required Actions steps. A BIOS failure no longer suppresses the UEFI test, and the post-QEMU `/linux` integrity check runs even when a boot test fails.
+- Added a workflow regression ensuring both firmware steps remain independent.
+
+### Changed files
+- `Makefile`
+- `scripts/config-kernel.sh`
+- `scripts/test-kernel-config-requirements.sh`
+- `scripts/build-rootfs.sh`
+- `scripts/check-kernel-baseline-isa.sh` (new)
+- `scripts/test-kernel-baseline-isa.sh` (new)
+- `scripts/verify-host-runtime-baseline.sh` (new)
+- `scripts/test-host-runtime-baseline.sh` (new)
+- `scripts/test-qemu-workflow-matrix.sh` (new)
+- `.github/workflows/build-aweos-x86_64.yml`
+- `.github/workflows/validate-userland.yml`
+- `docs/AI-DEVELOPMENT-LOG.md`
+
+### Validation status
+- Local fixture and shell validation are to be recorded after running the exact new scripts; no kernel build, ISO build, or QEMU boot is claimed from this connector-only change operation.
+- Exact-head GitHub Actions checks are required for the new branch. In particular, the new kernel symbol scan must prove that the actual `kernel_ident_mapping_init` no longer contains BMI1/BMI2 before any boot result is interpreted.
+- No files under `/linux` are modified. No existing branch, commit, or pull request is deleted, force-updated, or merged.
+
+### Remaining issues
+1. Confirm the full `vmlinux` identity-map symbol and compressed kernel pass the new ISA scan on the actual CI build.
+2. Inspect BIOS and UEFI results independently; require the rootfs hand-off and AYUI compositor first-frame marker for a desktop-success claim.
+3. If both firmware paths reach rootfs but PID 1 still exits, investigate the observed glibc `accept4` syscall-288 path and its actual kernel/userspace error rather than weakening boot checks.
+4. Production AOSIN trust/signing, least-privilege desktop-session separation, AYUI DRM/KMS, and secure distributed networking remain separate unfinished product work.
+
+### Next run priorities
+1. Read exact-head Userland Validation and full image/boot workflow results.
+2. If the ISA scan finds BMI2 in `kernel_ident_mapping_init`, preserve the failing disassembly and fix the compiler/configuration source rather than relaxing the gate.
+3. Use both BIOS and UEFI traces to continue from the earliest remaining failure.
+4. After the boot baseline is stable, resume the next security or Network Platform milestone.

@@ -1,6 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
+# AWEOS copies host-linked ELF libraries into the rootfs; reject a newer host ISA.
+bash "$(dirname "${BASH_SOURCE[0]}")/verify-host-runtime-baseline.sh"
+
 if [ "${AWEOS_DESKTOP:-ayui}" = "gnome" ]; then
     exec bash "$(dirname "$0")/build-rootfs-gnome.sh" "$@"
 fi
