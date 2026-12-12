@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   build-and-boot-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Keep copied host runtime at the x86-64 baseline.
     timeout-minutes: 180
     steps:
       - name: Checkout AWEOS
@@ -50,6 +50,9 @@ jobs:
             curl xorriso qemu-system-x86 ovmf busybox-static util-linux e2fsprogs \
             parted netcat-openbsd pkg-config git patch autoconf automake libtool nasm mtools lld \
             llvm debootstrap rsync
+
+      - name: Verify host runtime baseline
+        run: bash ./scripts/verify-host-runtime-baseline.sh
 
       - name: Build Limine host utility
         run: |
@@ -76,6 +79,7 @@ jobs:
         run: make test-shell
 
       - name: Build AWEOS images
+        id: image_build
         run: |
           set -o pipefail
           AWEOS_LIMINE_CONFIG=Bootloader/x86_64/limine-ci.conf make image 2>&1 | tee build-make-image.log
@@ -98,10 +102,18 @@ jobs:
           fi
 
       - name: Verify /linux after build
+        id: linux_after_build
         run: ./scripts/verify-linux-readonly.sh
 
-      - name: Boot-test BIOS and UEFI ISO
-        run: make test-qemu
+      - name: Boot-test BIOS ISO
+        id: qemu_bios
+        if: always() && steps.image_build.outcome == 'success' && steps.linux_after_build.outcome == 'success'
+        run: bash ./scripts/run-qemu-tests.sh build bios
+
+      - name: Boot-test UEFI ISO
+        id: qemu_uefi
+        if: always() && steps.image_build.outcome == 'success' && steps.linux_after_build.outcome == 'success'
+        run: bash ./scripts/run-qemu-tests.sh build uefi
 
       - name: Publish QEMU boot failure diagnostics
         if: failure()
@@ -147,6 +159,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Verify /linux after QEMU tests
+        if: always()
         run: ./scripts/verify-linux-readonly.sh
 
       - name: Verify release artifacts

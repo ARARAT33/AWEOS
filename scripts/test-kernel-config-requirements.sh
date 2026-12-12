@@ -38,4 +38,16 @@ fi
 grep -Fq 'kernel configuration file is missing' "$TEMP_ROOT/missing-file.out"
 grep -Fq -- '--enable CONFIG_BLK_DEV_SR' "$SCRIPT_DIR/config-kernel.sh"
 grep -Fq 'verify-kernel-config.sh' "$SCRIPT_DIR/config-kernel.sh"
-echo "PASS: required boot storage drivers must be built in; missing and module-only SCSI CD-ROM support fail closed."
+MAKEFILE="$SCRIPT_DIR/../Makefile"
+grep -Fq -- '--disable CONFIG_X86_NATIVE_CPU' "$SCRIPT_DIR/config-kernel.sh" \
+    || { echo "ERROR: kernel config does not disable CONFIG_X86_NATIVE_CPU." >&2; exit 1; }
+grep -Fq 'AWEOS_KERNEL_CPU_FLAGS ?= -march=x86-64 -mtune=generic -mno-bmi -mno-bmi2' "$MAKEFILE" \
+    || { echo "ERROR: kernel build does not declare explicit x86-64 baseline CPU flags." >&2; exit 1; }
+grep -Fq 'CC="$(CC) $(AWEOS_KERNEL_CPU_FLAGS)"' "$MAKEFILE" \
+    || { echo "ERROR: kernel build does not pass baseline CPU flags through Kbuild." >&2; exit 1; }
+grep -Fq 'check-kernel-baseline-isa.sh' "$MAKEFILE" \
+    || { echo "ERROR: kernel build does not verify the early boot ISA." >&2; exit 1; }
+grep -Fq -- '-j"$$(nproc)" bzImage' "$MAKEFILE" \
+    || { echo "ERROR: kernel build must pass the escaped shell nproc expression to Make." >&2; exit 1; }
+
+echo "PASS: required boot storage drivers are built in and kernel build enforces portable x86-64 flags without native CPU leakage."

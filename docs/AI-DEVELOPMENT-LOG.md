@@ -688,3 +688,62 @@
 3. Decode the IDT vector-6 gate and handler target from the captured QEMU state if the disassembly alone does not identify the fault.
 4. Separate BIOS and UEFI boot checks so a BIOS failure does not suppress UEFI evidence, without weakening either readiness gate.
 5. Refresh PR #86's branch onto the current master so the documentation PR does not drift further behind.
+
+## 2026-12-12 run 11 — Reapply the x86-64 boot baseline and preserve both firmware results
+
+### Repository and exact-head evidence inspected
+- Continued from PR #89 head `09260019eeb47fe89fd26c5de6507883c82136e1`, stacked on PR #88. The repository default branch is `master`; its current head before this branch was `04950aa7580b43ecdf5fdfb2ea6cd26307b9aaaf`.
+- PR #89's exact-head Userland Validation run #48806956340 passed. Its full image run #48806956373 passed Rust tests, shell/rootfs regressions, image creation, and the pre-QEMU `/linux` integrity check, then failed in BIOS before the rootfs hand-off. UEFI was skipped by the sequential firmware test.
+- The actual QEMU `in_asm` artifact contains bytes `c4 e2 fb f7 ca` at guest PC `0x03cf5ec7`. GNU objdump decodes those bytes as `shrx rcx,rdx,rax` (BMI2), which is not part of the original x86-64 baseline and explains the observed `#UD` on the default qemu64 CPU model.
+- Reviewed the older PR #63 kernel-baseline work rather than repeating it blindly. Its exact-head image run #44674847343 passed the compressed-kernel BMI scan and progressed to the rootfs, but later failed in userspace; the branch is stale and its scanner did not inspect the known early identity-map routine in the full `vmlinux`.
+- Reviewed PR #79's host-runtime work. Its exact-head run #47477002365 passed the Ubuntu 24.04 host-runtime preflight and both firmware paths reached the rootfs, but PID 1 later exited because Smithay's Winit backend could not create its event loop: `neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set`. The RIP trace points at the post-`accept4` wrapper (syscall 288, returning `-ERESTARTSYS`); it is not evidence that the kernel lacks `accept4`. No desktop success was claimed.
+- The current rootfs builder copies host `ldd` dependencies, while the current workflows used `ubuntu-latest`. The runner migration can supply amd64v3 packages and libraries, so a baseline-compiled AWEOS binary alone is not sufficient to guarantee a baseline rootfs.
+
+### Changes on `fix/boot-x86-64-baseline-20261212` (stacked on PR #89)
+- `scripts/config-kernel.sh`: disable `CONFIG_X86_NATIVE_CPU` on every configuration pass, including reused build directories, so Kbuild cannot silently add `-march=native`.
+- `Makefile`: pass explicit `-march=x86-64 -mtune=generic -mno-bmi -mno-bmi2` through Kbuild. After building, scan the full kernel's `kernel_ident_mapping_init` symbol (the early routine associated with the previous SHRX fault) and the entire compressed kernel.
+- Added `scripts/check-kernel-baseline-isa.sh` and fixture tests for baseline code, SHRX in either boot stage, a missing symbol, and malformed ELF input.
+- Added `scripts/verify-host-runtime-baseline.sh`; it rejects installed amd64v2/v3/v4 package variants and host loader/libc GNU properties above x86-64 baseline. Removed package records do not cause false positives.
+- `scripts/build-rootfs.sh` now runs the host-runtime guard before copying host-linked runtime dependencies or entering the GNOME rootfs path.
+- Pin both image and userland workflows to `ubuntu-24.04`.
+- Split BIOS and UEFI into independent required Actions steps. A BIOS failure no longer suppresses the UEFI test, and the post-QEMU `/linux` integrity check runs even when a boot test fails.
+- Select QEMU's `qemu64` CPU model explicitly in both BIOS and UEFI invocations, so the baseline compatibility test cannot drift with QEMU's changing default CPU.
+- Added a workflow regression ensuring both firmware steps remain independent.
+
+### Changed files
+- `Makefile`
+- `scripts/config-kernel.sh`
+- `scripts/test-kernel-config-requirements.sh`
+- `scripts/build-rootfs.sh`
+- `scripts/check-kernel-baseline-isa.sh` (new)
+- `scripts/test-kernel-baseline-isa.sh` (new)
+- `scripts/verify-host-runtime-baseline.sh` (new)
+- `scripts/test-host-runtime-baseline.sh` (new)
+- `scripts/test-qemu-workflow-matrix.sh` (new)
+- `.github/workflows/build-aweos-x86_64.yml`
+- `.github/workflows/validate-userland.yml`
+- `docs/AI-DEVELOPMENT-LOG.md`
+
+### Validation status
+- Local isolated fixture runs passed for the new early-kernel ISA verifier, host-runtime guard, and BIOS/UEFI workflow matrix. The Userland Validation push run #48933740887 for code commit `5d201c5` (the parent of the documentation-only log updates) completed successfully, including `make test-shell`, repository-boundary validation, Cargo metadata validation, Rust workspace tests, release-binary compilation, and expected-binary checks.
+- The image push run #48933740933 for code commit `5d201c5` has passed the host-runtime preflight, Limine host-tool build, `/linux` read-only check, Rust workspace tests, and shell/rootfs regressions; `Build AWEOS images` was still running at the last check. The matching PR event run #48933746370 was also in progress. The image/kernel build, ISA scan, ISO validation, BIOS boot, and UEFI boot have not yet completed, so no boot result is claimed. The current PR head is a documentation-only update; no code changed after `5d201c5`.
+- An initial intermediate commit failed because the GitHub tree entry accidentally stored `config-kernel.sh` as mode `100644`; this was corrected to `100755` for both directly invoked build scripts before the final head. The final tree modes were rechecked.
+- No files under `/linux` are modified. No existing branch, commit, or pull request is deleted, force-updated, or merged.
+
+### Remaining issues
+1. Confirm the full `vmlinux` identity-map symbol and compressed kernel pass the new ISA scan on the actual CI build.
+2. Inspect BIOS and UEFI results independently; require the rootfs hand-off and AYUI compositor first-frame marker for a desktop-success claim.
+3. If both firmware paths reach rootfs but PID 1 still exits, investigate the observed glibc `accept4` syscall-288 path and its actual kernel/userspace error rather than weakening boot checks.
+4. The README states that the C components under `src/core`, `src/aosin`, `src/gui`, `src/installer`, `src/updater`, and `src/wlin` are not built by any current Makefile target; the active workspace is Rust AWEUI plus its application crates. The C transaction engine intentionally fails at `PREPARE` because target-volume staging is not implemented, so installer/updater completion is not available.
+5. AWEUI is a real Smithay Wayland compositor, but its active output feature is `backend_winit`; the minimal rootfs has no X11/Wayland display server and QEMU runs with `-display none`. Add a DRM/KMS (`backend_drm`/udev) or explicit headless backend and validate a QEMU virtio-GPU path before claiming native hardware desktop support.
+6. The default rootfs sets `AUTOLOGIN=true`, `DEFAULT_USER=root`, and PID 1 launches AYUI as root. Least-privilege desktop sessions require a seat/session manager, device permissions, and a tested unprivileged launch path.
+7. No dedicated Network Platform modules are present in `src/` or `AWEUI/src/`: device identity, discovery, authenticated peer-to-peer transport, distributed resource management, and offline synchronization remain unimplemented. The AOSIN C specification exposes a SHA-256 field but no package-signature chain and is not part of the active build.
+
+### Next run priorities
+1. Read exact-head Userland Validation and image/boot workflow results; do not treat the shell-test pass as a boot pass.
+2. If the ISA scan finds BMI2 in `kernel_ident_mapping_init`, preserve the disassembly and fix the compiler/configuration source rather than relaxing the gate.
+3. Use the independent BIOS and UEFI traces to continue from the earliest remaining failure.
+4. Once rootfs hand-off is stable, add a Smithay DRM/KMS or explicit headless output backend and test QEMU virtio-GPU; the current Winit failure is a display-backend issue, not an `accept4` kernel defect.
+5. Design and test a least-privilege AYUI session with seat/device access before removing root execution.
+6. Integrate AOSIN with signed manifests/packages and implement the installer/updater staging backend only with rollback and destructive-operation tests.
+7. Begin the Network Platform with device identity, discovery, authenticated local peer links, and offline reconnection tests.

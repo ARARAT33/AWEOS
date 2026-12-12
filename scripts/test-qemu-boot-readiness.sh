@@ -50,6 +50,8 @@ PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/compositor-ready.log" \
     AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-bios.args" \
     bash "$SCRIPT_DIR/run-qemu-tests.sh" "$BUILD_DIR" bios > "$TEMP_ROOT/compositor-ready.out" 2>&1
 grep -Fq 'SUCCESS: AWEOS BIOS boot reached a running AYUI compositor.' "$TEMP_ROOT/compositor-ready.out"
+grep -Fxq -- '-cpu' "$TEMP_ROOT/qemu-bios.args"
+grep -Fxq -- 'qemu64' "$TEMP_ROOT/qemu-bios.args"
 grep -Fxq -- '-D' "$TEMP_ROOT/qemu-bios.args"
 grep -Fxq -- "$BUILD_DIR/qemu-bios-debug.log" "$TEMP_ROOT/qemu-bios.args"
 grep -Fxq -- '-d' "$TEMP_ROOT/qemu-bios.args"
@@ -63,6 +65,8 @@ AWEOS_OVMF_FIRMWARE="$TEMP_ROOT/OVMF.fd" \
     AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-uefi.args" \
     bash "$SCRIPT_DIR/run-qemu-tests.sh" "$BUILD_DIR" uefi > "$TEMP_ROOT/uefi-ready.out" 2>&1
 grep -Fq 'SUCCESS: AWEOS UEFI boot reached a running AYUI compositor.' "$TEMP_ROOT/uefi-ready.out"
+grep -Fxq -- '-cpu' "$TEMP_ROOT/qemu-uefi.args"
+grep -Fxq -- 'qemu64' "$TEMP_ROOT/qemu-uefi.args"
 grep -Fxq -- "$BUILD_DIR/qemu-uefi-debug.log" "$TEMP_ROOT/qemu-uefi.args"
 test -s "$BUILD_DIR/qemu-uefi-debug.log"
 
