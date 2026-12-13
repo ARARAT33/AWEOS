@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
 BUILD_DIR="${1:-build}"
 ISO_PATH="${BUILD_DIR}/AWEOS-x86_64.iso"
 BIOS_LOG="${BUILD_DIR}/qemu-bios.log"
@@ -71,6 +73,29 @@ annotate_first_fault() {
     fi
 }
 
+# Attribute the TERMINAL (fatal) CPU exception to a kernel symbol using the
+# built kernel's System.map. Early boot legitimately takes many handled page
+# faults, so the first exception record is usually benign and the fatal fault
+# is only visible at the end of the trace. This is best-effort annotation: it
+# never changes the test result, but it must be explicit when it cannot run.
+annotate_terminal_fault() {
+    local debuglog="$1" label="$2"
+    local symbol_map="${BUILD_DIR}/linux-x86_64/System.map"
+    [ -f "${debuglog}" ] || return 0
+    if [ ! -s "${symbol_map}" ]; then
+        echo "::error::AWEOS ${label} terminal-fault symbol attribution skipped: ${symbol_map} is missing."
+        return 0
+    fi
+    local attribution
+    attribution="$(bash "${SCRIPT_DIR}/attribute-fault-rip.sh" "${debuglog}" "${symbol_map}" "${label}" 2>&1 || true)"
+    if [ -n "${attribution}" ]; then
+        while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            echo "${line}"
+        done <<< "${attribution}"
+    fi
+}
+
 test_boot() {
     local mode="$1"
     local logfile="$2"
@@ -94,6 +119,7 @@ test_boot() {
     if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 124 ]; then
         echo "FAIL: QEMU exited with status ${rc} during ${mode} boot." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        annotate_terminal_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -102,6 +128,7 @@ test_boot() {
     grep -q "AWEOS ROOTFS READY: mode=" "${logfile}" || {
         echo "FAIL: root filesystem did not reach its init hand-off marker in ${mode} mode." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        annotate_terminal_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -110,6 +137,7 @@ test_boot() {
     if grep -qiE "kernel panic|unable to mount root fs|VFS: Cannot open root device" "${logfile}"; then
         echo "FAIL: kernel/root-filesystem failure detected in ${mode} log." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        annotate_terminal_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1
@@ -123,6 +151,7 @@ test_boot() {
     else
         echo "FAIL: AYUI compositor did not submit its first frame in ${mode} mode; rootfs hand-off alone is not desktop readiness." >&2
         annotate_first_fault "${debuglog}" "${mode}"
+        annotate_terminal_fault "${debuglog}" "${mode}"
         annotate_log_tail "${logfile}" "${mode} serial"
         annotate_log_tail "${debuglog}" "${mode} QEMU debug"
         return 1

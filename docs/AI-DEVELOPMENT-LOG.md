@@ -607,3 +607,33 @@
 - Userland Validation run #48476131542 on code commit `501425e`: shell/C regression suite **PASS**; repository-boundary check **PASS**; Cargo metadata validation **PASS**; Rust workspace tests **PASS**. The release build of all Rust userland binaries was still running; expected-binary verification had not started.
 - Full image/boot run #48476131460: dependency installation, Limine host utility build, and the strict `/linux` pre-build integrity check **PASS**; Rust workspace tests were still running. Image creation and BIOS/UEFI boot tests had not started.
 - No complete Userland Validation or image/boot workflow pass is claimed until the remaining steps finish.
+
+
+## 2026-12-13 run — Terminal-fault RIP symbol attribution
+
+### Repository and CI state inspected
+- Repository: `ARARAT33/AWEOS`; primary branch head `215cca3c` ("Sync /linux with torvalds/linux 368c8aaaef5e"); the `main` and `master` branches are identical at this head.
+- The active boot-fix work remains in the stacked draft PRs #88, #89, #90 and #91; their combined code head produced image run [#48933740933](https://github.com/ARARAT33/AWEOS/actions/runs/48933740933), whose BIOS trace carries the first concrete fatal fault signature: a write (`v=0e e=0002`) at `pc=0xffffffff8717c593` with `CR2=0xffff8b3c788bc000`, a direct-map address far beyond the 2 GiB guest RAM.
+- The targeted disassembly artifacts from that run were empty because the existing diagnostics target the FIRST exception PC, which in these traces is a benign handled page fault. The fatal RIP therefore remained unattributed, and no boot-path change is justified until it is mapped to a kernel symbol.
+
+### Changes on the primary branch (direct commit, no pull request)
+- `scripts/attribute-fault-rip.sh` (new): attributes the TERMINAL (last) CPU exception of a QEMU `-d int` trace to a kernel symbol using `build/linux-x86_64/System.map`. It pairs `check_exception` records with their following `v=` records so hardware IRQs are never mistaken for exceptions, selects the last exception record, and reports the enclosing symbol with the exact byte offset. All 64-bit hex comparison and subtraction is done digit-wise in awk, so the result never depends on awk floating-point or shell arithmetic precision. It fails closed on missing/empty trace, missing/empty System.map, exception-free traces, records without `pc=`, and RIPs below every symbol.
+- `scripts/run-qemu-tests.sh`: new `annotate_terminal_fault` runs the attribution on every failure path, directly after the first-fault annotator, and emits the result as a GitHub error annotation. It is best-effort: a missing System.map is reported explicitly and never changes the test outcome.
+- `scripts/test-attribute-fault-rip.sh` (new): fixture regression covering the observed terminal-fault shape (benign handled page faults and interleaved IRQs followed by the fatal write `v=0e e=0002 pc=ffffffff8717c593 cr2=ffff8b3c788bc000`), correct attribution to the enclosing symbol with offset, IRQ-only/empty/missing-map/symbol-less-RIP fail-closed cases, and a check that the benign early fault is never attributed.
+- `Makefile`: the new regression is wired into `make test-shell`.
+- No files under `/linux` were modified. No kernel configuration, boot path, storage, installer, or package behavior was changed.
+
+### Validation status
+- The fixture regression was executed end-to-end locally: PASS (`RIP 0xffffffff8717c593` attributed inside its enclosing symbol at `+1427` bytes; all fail-closed cases reported explicit errors and non-zero exits).
+- No kernel build, ISO build, or QEMU boot was run in this connector-only environment; the exact-head Userland Validation and image/boot workflows must confirm the shell suite and the new annotations. No boot success is claimed.
+
+### Remaining issues
+1. The fatal BIOS write at `pc=0xffffffff8717c593` with `CR2=0xffff8b3c788bc000` is still unattributed on the primary branch; the next image run must surface the new annotation and map the RIP to a kernel symbol before any boot-path change.
+2. A kernel writing to a direct-map address ~233 GiB beyond guest RAM still points at early memory-map interpretation (e820/EFI memmap, memblock sizing, or PHYSICAL_MASK/CPUID phys-bits under `-cpu qemu64`).
+3. The stacked PRs #88, #89, #90 and #91 stay draft until BIOS and UEFI each independently reach the rootfs hand-off and compositor readiness markers; this commit must not be read as merging them.
+4. AYUI DRM/KMS output backend, least-privilege desktop sessions, production package trust, and the network platform remain unimplemented.
+
+### Next run priorities
+1. Read the exact-head CI results for this commit; confirm `make test-shell` includes the new regression and passes.
+2. On the next boot failure, use the terminal-fault attribution annotation (plus the PR #91 terminal-record annotations when they land) to name the faulting kernel symbol.
+3. Design the boot fix only after that attribution, preserving the `/linux` read-only invariant.
