@@ -100,6 +100,7 @@ test-shell:
 	done
 	@bash ./scripts/test-transaction-fail-closed.sh
 	@bash ./scripts/test-storage-discovery.sh
+	@bash ./scripts/test-awepkg-safety.sh
 	@bash ./scripts/test-build-iso-safety.sh
 	@bash ./scripts/test-rootfs-layout-validator.sh
 	@bash ./scripts/test-qemu-runner-invocation.sh

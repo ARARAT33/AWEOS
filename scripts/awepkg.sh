@@ -1,11 +1,91 @@
 #!/bin/sh
 # AWEOS Package Manager (awepkg)
+#
+# Security model (fail-closed):
+#   - A .awe package contains manifest.meta, payload.tar.gz and manifest.sig.
+#   - payload.tar.gz must verify against the system trust anchor
+#     /etc/awepkg/trusted.pub (override with AWEOS_AWEPKG_ROOT) using
+#     OpenSSL RSA-SHA256. Unsigned or unverifiable packages are refused.
+#   - AWEOS_AWEPKG_ALLOW_UNSIGNED=1 is an explicit administrator override;
+#     it skips ONLY the signature check, never path safety validation.
+#   - Payloads must not contain symlinks or '..' path components.
+#   - Installation is staged; package metadata is written only after the
+#     payload copy succeeded.
 
-DB_DIR="/var/lib/awepkg"
+SYS_ROOT="${AWEOS_AWEPKG_ROOT:-/}"
+DB_DIR="${SYS_ROOT}/var/lib/awepkg"
+TRUST_ANCHOR="${SYS_ROOT}/etc/awepkg/trusted.pub"
+
 mkdir -p "$DB_DIR" 2>/dev/null || true
 
 CMD="${1:-help}"
 ARG="${2:-}"
+
+die() {
+    echo "Error: $1" >&2
+    [ -n "${2:-}" ] && rm -rf "$2"
+    exit 1
+}
+
+# Reject a package name that could escape the metadata directory.
+safe_name() {
+    case "$1" in
+        ''|.|..|*[/]*)
+            echo "Error: unsafe package name '$1' (allowed: A-Za-z0-9._-)" >&2
+            return 1
+            ;;
+    esac
+    if ! printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._-]+$' 2>/dev/null; then
+        echo "Error: unsafe package name '$1' (allowed: A-Za-z0-9._-)" >&2
+        return 1
+    fi
+    return 0
+}
+
+# Verify payload.tar.gz against the trust anchor. Fails closed when
+# OpenSSL, the trust anchor or the signature is missing/invalid.
+verify_signature() {
+    pkg_dir="$1"
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "Error: openssl is not available; cannot verify package signatures. Refusing to install." >&2
+        return 1
+    fi
+    if [ ! -s "$pkg_dir/payload.tar.gz" ]; then
+        echo "Error: package is missing payload.tar.gz" >&2
+        return 1
+    fi
+    if [ ! -s "$pkg_dir/manifest.sig" ]; then
+        echo "Error: package is missing manifest.sig (refusing unsigned package)" >&2
+        return 1
+    fi
+    if [ ! -s "$TRUST_ANCHOR" ]; then
+        echo "Error: trust anchor $TRUST_ANCHOR is missing or empty; refusing to install." >&2
+        return 1
+    fi
+    if ! openssl dgst -sha256 -verify "$TRUST_ANCHOR" -signature "$pkg_dir/manifest.sig" "$pkg_dir/payload.tar.gz" >/dev/null 2>&1; then
+        echo "Error: signature verification FAILED for $pkg_dir/payload.tar.gz against $TRUST_ANCHOR." >&2
+        return 1
+    fi
+    return 0
+}
+
+# Validate the extracted payload tree: no symlinks, no '..' components.
+validate_payload_tree() {
+    payload_dir="$1"
+    if [ ! -d "$payload_dir" ]; then
+        echo "Error: payload has no root/ directory" >&2
+        return 1
+    fi
+    if find "$payload_dir" -type l -print -quit 2>/dev/null | grep -q .; then
+        echo "Error: payload contains symlinks; refusing to install." >&2
+        return 1
+    fi
+    if find "$payload_dir" \( -name '..' -o -path '*/../*' \) -print -quit 2>/dev/null | grep -q .; then
+        echo "Error: payload contains '..' path components; refusing to install." >&2
+        return 1
+    fi
+    return 0
+}
 
 case "$CMD" in
     list)
@@ -33,6 +113,7 @@ case "$CMD" in
             echo "Usage: awepkg info <package_name>"
             exit 1
         fi
+        safe_name "$ARG" || exit 1
         META_FILE="$DB_DIR/${ARG}.meta"
         if [ -f "$META_FILE" ]; then
             cat "$META_FILE"
@@ -48,33 +129,65 @@ case "$CMD" in
             exit 1
         fi
 
-        TMP_DIR="/tmp/awepkg_install_$$"
+        if command -v mktemp >/dev/null 2>&1; then
+            TMP_DIR="$(mktemp -d "${SYS_ROOT}/tmp/awepkg_install_XXXXXX" 2>/dev/null || mktemp -d)"
+        else
+            TMP_DIR="${SYS_ROOT}/tmp/awepkg_install_$$"
+            rm -rf "$TMP_DIR"
+            mkdir -p "$TMP_DIR"
+        fi
         mkdir -p "$TMP_DIR"
 
         if ! tar -xzf "$ARG" -C "$TMP_DIR" 2>/dev/null; then
-            echo "Error: Failed to unpack package $ARG"
-            rm -rf "$TMP_DIR"
-            exit 1
+            die "Failed to unpack package $ARG" "$TMP_DIR"
         fi
 
         if [ ! -f "$TMP_DIR/manifest.meta" ]; then
-            echo "Error: Invalid .awe package: missing manifest.meta"
-            rm -rf "$TMP_DIR"
-            exit 1
+            die "Invalid .awe package: missing manifest.meta" "$TMP_DIR"
         fi
 
-        PKG_NAME=$(grep "^PKG_NAME=" "$TMP_DIR/manifest.meta" | cut -d'=' -f2)
-        PKG_VER=$(grep "^PKG_VER=" "$TMP_DIR/manifest.meta" | cut -d'=' -f2)
+        PKG_NAME=$(grep "^PKG_NAME=" "$TMP_DIR/manifest.meta" | head -n 1 | cut -d'=' -f2)
+        PKG_VER=$(grep "^PKG_VER=" "$TMP_DIR/manifest.meta" | head -n 1 | cut -d'=' -f2)
+        if ! safe_name "$PKG_NAME"; then rm -rf "$TMP_DIR"; exit 1; fi
+        if ! safe_name "$PKG_VER"; then rm -rf "$TMP_DIR"; exit 1; fi
+
+        if [ "${AWEOS_AWEPKG_ALLOW_UNSIGNED:-0}" = "1" ]; then
+            echo "WARNING: signature check skipped by AWEOS_AWEPKG_ALLOW_UNSIGNED=1." >&2
+        else
+            verify_signature "$TMP_DIR" || { rm -rf "$TMP_DIR"; exit 1; }
+        fi
+
+        if [ -f "$TMP_DIR/payload.tar.gz" ]; then
+            PAYLOAD_DIR="$TMP_DIR/payload"
+            mkdir -p "$PAYLOAD_DIR"
+            if ! tar -xzf "$TMP_DIR/payload.tar.gz" -C "$PAYLOAD_DIR" 2>/dev/null; then
+                die "Failed to unpack payload of $PKG_NAME" "$TMP_DIR"
+            fi
+            validate_payload_tree "$PAYLOAD_DIR" || { rm -rf "$TMP_DIR"; exit 1; }
+            SRC_ROOT="$PAYLOAD_DIR/root"
+        else
+            # Explicit administrator-only legacy layout support (unsigned mode).
+            if [ "${AWEOS_AWEPKG_ALLOW_UNSIGNED:-0}" != "1" ]; then
+                die "Package has no payload.tar.gz; legacy layouts require AWEOS_AWEPKG_ALLOW_UNSIGNED=1" "$TMP_DIR"
+            fi
+            SRC_ROOT="$TMP_DIR/root"
+            validate_payload_tree "$SRC_ROOT" || { rm -rf "$TMP_DIR"; exit 1; }
+        fi
 
         echo "Installing package '$PKG_NAME' version '$PKG_VER'..."
 
-        # Copy payload files to system root /
-        if [ -d "$TMP_DIR/root" ]; then
-            ( cd "$TMP_DIR/root" && find . -type f ) > "$DB_DIR/${PKG_NAME}.files"
-            cp -rf "$TMP_DIR/root/"* / 2>/dev/null || true
+        # Record the file list BEFORE any copy; metadata is written only
+        # after the payload copy fully succeeds.
+        if [ -d "$SRC_ROOT" ]; then
+            ( cd "$SRC_ROOT" && find . -type f ! -name '.' ) | sed 's|^\./||' > "$TMP_DIR/${PKG_NAME}.files"
+            mkdir -p "$SYS_ROOT" 2>/dev/null || true
+            if ! cp -a "$SRC_ROOT/." "$SYS_ROOT/"; then
+                die "Payload copy failed; package $PKG_NAME was NOT registered." "$TMP_DIR"
+            fi
+            cp "$TMP_DIR/${PKG_NAME}.files" "$DB_DIR/${PKG_NAME}.files" || { rm -rf "$TMP_DIR"; exit 1; }
         fi
 
-        cp "$TMP_DIR/manifest.meta" "$DB_DIR/${PKG_NAME}.meta"
+        cp "$TMP_DIR/manifest.meta" "$DB_DIR/${PKG_NAME}.meta" || { rm -rf "$TMP_DIR"; exit 1; }
         rm -rf "$TMP_DIR"
         echo "Successfully installed $PKG_NAME v$PKG_VER."
         ;;
@@ -84,6 +197,7 @@ case "$CMD" in
             echo "Usage: awepkg remove <package_name>"
             exit 1
         fi
+        safe_name "$ARG" || exit 1
 
         META_FILE="$DB_DIR/${ARG}.meta"
         FILES_LIST="$DB_DIR/${ARG}.files"
@@ -97,7 +211,11 @@ case "$CMD" in
 
         if [ -f "$FILES_LIST" ]; then
             while read -r file; do
-                [ -n "$file" ] && rm -f "/$file" 2>/dev/null || true
+                # Validate every stored path: relative, no '..' components.
+                case "$file" in
+                    ''|/*|*..*) continue ;;
+                esac
+                rm -f "$SYS_ROOT/$file" 2>/dev/null || true
             done < "$FILES_LIST"
             rm -f "$FILES_LIST"
         fi
@@ -107,7 +225,10 @@ case "$CMD" in
         ;;
 
     *)
-        echo "AWEOS Package Manager (awepkg) v1.0.0"
+        echo "AWEOS Package Manager (awepkg) v2.0.0"
         echo "Usage: awepkg {list|info|install|remove|help} [target]"
+        echo ""
+        echo "install requires a signed .awe package (manifest.meta + payload.tar.gz +"
+        echo "manifest.sig) and the trust anchor $TRUST_ANCHOR."
         ;;
 esac

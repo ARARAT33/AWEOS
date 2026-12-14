@@ -637,3 +637,29 @@
 1. Read the exact-head CI results for this commit; confirm `make test-shell` includes the new regression and passes.
 2. On the next boot failure, use the terminal-fault attribution annotation (plus the PR #91 terminal-record annotations when they land) to name the faulting kernel symbol.
 3. Design the boot fix only after that attribution, preserving the `/linux` read-only invariant.
+
+## 2026-12-14 run — Fail-closed awepkg package install (signature, path safety, atomic metadata)
+
+### Repository and CI state inspected
+- Default branch head 3aa2faa1 (Linux sync); the boot-fix stack remains in draft PRs #88-#91 and was not touched.
+- The development log records an unresolved critical blocker outside the boot path: the installed awepkg "install" command extracted an unsigned tar archive and copied its root/ tree into / with "|| true" error suppression, no signature verification, no safe-path validation and no atomicity. This run addresses that blocker directly on the default branch.
+
+### Changes
+- scripts/awepkg.sh (v2, fail-closed): a .awe package is now manifest.meta + payload.tar.gz + manifest.sig; payload.tar.gz must verify against the system trust anchor /etc/awepkg/trusted.pub (RSA-SHA256 via OpenSSL) before installation; AWEOS_AWEPKG_ALLOW_UNSIGNED=1 is the only unsigned path and skips ONLY the signature check; package names and versions must match A-Za-z0-9._- (no /, ., ..); payload trees containing symlinks or ".." components are refused; installation copies with error-checked cp -a into AWEOS_AWEPKG_ROOT (default /) and writes the file list and package metadata only after the payload copy fully succeeds; remove validates every stored path (refuses absolute and ".." entries) before deleting; mktemp-less fallback staging added.
+- scripts/test-awepkg-safety.sh (new): helper-tier regression extracts and exercises safe_name and validate_payload_tree directly (valid names, dot/dotdot/slash/metachar rejection, clean vs symlink vs ".." payload trees); end-to-end tier (when tar, gzip and openssl exist) builds real fixture packages and requires: unsigned package refused with no metadata written, admin override installs a legacy payload, tampered signed payload refused, correctly signed package installs, ".." package name refused, symlink payload refused, and remove refuses unsafe file-list entries while deleting the relative one.
+- Makefile: the new regression is wired into make test-shell.
+- No files under /linux were modified. No boot path, kernel configuration, storage, installer or updater behavior was changed. No branch, commit or pull request was deleted or force-pushed.
+
+### Validation status
+- Helper-tier logic (safe_name grep-based positive check, symlink and ".." tree rejection) was executed locally and passes; the case-pattern bracket-class form was found unportable and replaced with grep -E during local testing.
+- The end-to-end install/signature fixtures require tar, gzip and openssl, which the connector-only run environment does not provide; they must be confirmed by the exact-head Userland Validation run of make test-shell. No CI pass or production-readiness claim is made.
+
+### Remaining issues
+1. The trust anchor /etc/awepkg/trusted.pub is not yet provisioned by the rootfs builder, so by default the shipped awepkg refuses all installs until an operator installs a trust anchor or explicitly sets AWEOS_AWEPKG_ALLOW_UNSIGNED=1. Key generation, signing tooling and AOSIN integration remain separate work.
+2. The fatal BIOS write (pc=0xffffffff8717c593, CR2 far beyond 2 GiB guest RAM) remains unattributed; the PR #88-#91 diagnostic stack and the next boot run must name the kernel symbol before any boot-path change.
+3. AYUI least-privilege session (root PID 1 exec, /tmp IPC socket), AYUI DRM/KMS backend, and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm the new awepkg regression passes in make test-shell.
+2. If green, provision the rootfs trust anchor and a documented package-signing flow (key generation, signing command, AOSIN integration), then re-test.
+3. Continue the boot stack: read the terminal-fault attribution from the next image run and design the boot fix only after the kernel symbol is named.
