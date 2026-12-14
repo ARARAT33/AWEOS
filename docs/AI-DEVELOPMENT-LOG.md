@@ -552,7 +552,7 @@
 ### Exact-head CI inspection
 - PR #84's exact head `6cb31b70b4fbe36e7eb80e3062e5ad73e197763e` passed Userland Validation (run #48227248381). Its image workflow built the images successfully, then failed in the BIOS/UEFI boot-test step (run #48227248393); UEFI was not established as successful.
 - PR #85's exact head `46cf13010a8850587d200d1b87a55cdd9628ec36` failed both Userland Validation (run #48326978421) and the image workflow (run #48326978354) at the shared `make test-shell` step. The image workflow therefore skipped image creation and QEMU boot.
-- The PR #85 patch removed the `if grep ...; then \` line from the receipt guard but left its diagnostic body and closing `fi`. This made the Makefile recipe syntactically invalid and blocked every later regression test. This is a branch-introduced test-harness defect, not evidence about the QEMU fault or kernel.
+- The PR #85 patch removed the `if grep ...; then \\` line from the receipt guard but left its diagnostic body and closing `fi`. This made the Makefile recipe syntactically invalid and blocked every later regression test. This is a branch-introduced test-harness defect, not evidence about the QEMU fault or kernel.
 
 ### Corrective change on `fix/qemu-first-fault-diagnostics-20261209`
 - Restored the complete fail-closed receipt scan in `Makefile:test-shell`, retaining the new `test-qemu-fault-diagnostics.sh` invocation.
@@ -680,7 +680,7 @@
    - The remove assertion was inverted (`test -f` where the message and intent require `test ! -e`), contradicting the verified remove behavior.
 3. **Real security gap confirmed meanwhile**: GNU tar refuses `..` members on extraction, but BusyBox tar (used in the AWEOS rootfs) does not, so the *package and payload archives themselves* must be screened before any `tar -x` runs. The previous script only inspected the extracted tree.
 
-### Changes (direct commits on master, matching the 2026-12-13/14 precedent; no branch, commit or PR was deleted or force-updated; no files under `/linux` touched)
+### Changes (direct commit on master, matching the 2026-12-13/14 precedent; no branch, commit or PR was deleted or force-updated; no files under `/linux` touched)
 - `scripts/awepkg.sh`: new `validate_payload_archive()` screens the member list of any tar.gz before extraction and fails closed on unreadable archives, absolute member paths and `..` components. It is called on the outer `.awe` package and on `payload.tar.gz` before either extraction. `AWEOS_AWEPKG_ALLOW_UNSIGNED=1` still skips only the signature check, never path safety.
 - `scripts/test-awepkg-safety.sh`:
   - Helper tier: the impossible `..` directory fixture is replaced by real archive fixtures (GNU tar `--transform`): a `..` member archive and an absolute-path member archive must be rejected, a clean archive accepted, an unreadable archive refused. Guarded by a GNU-tar capability check with an explicit skip note elsewhere.
