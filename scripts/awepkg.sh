@@ -69,6 +69,23 @@ verify_signature() {
     return 0
 }
 
+# Validate a tar.gz member list BEFORE extraction: reject absolute paths
+# and '..' components. GNU tar refuses such members on extract, but
+# BusyBox tar (used in the AWEOS rootfs) does not, so the archive itself
+# must be screened before any tar -x runs.
+validate_payload_archive() {
+    archive="$1"
+    if ! tar -tzf "$archive" >/dev/null 2>&1; then
+        echo "Error: payload archive is unreadable: $archive" >&2
+        return 1
+    fi
+    if tar -tzf "$archive" 2>/dev/null | grep -E '^/|(^|/)\.\.(/|$)' | grep -q .; then
+        echo "Error: payload archive contains absolute or '..' member paths; refusing to install." >&2
+        return 1
+    fi
+    return 0
+}
+
 # Validate the extracted payload tree: no symlinks, no '..' components.
 validate_payload_tree() {
     payload_dir="$1"
@@ -138,6 +155,7 @@ case "$CMD" in
         fi
         mkdir -p "$TMP_DIR"
 
+        if ! validate_payload_archive "$ARG"; then rm -rf "$TMP_DIR"; exit 1; fi
         if ! tar -xzf "$ARG" -C "$TMP_DIR" 2>/dev/null; then
             die "Failed to unpack package $ARG" "$TMP_DIR"
         fi
@@ -160,6 +178,7 @@ case "$CMD" in
         if [ -f "$TMP_DIR/payload.tar.gz" ]; then
             PAYLOAD_DIR="$TMP_DIR/payload"
             mkdir -p "$PAYLOAD_DIR"
+            if ! validate_payload_archive "$TMP_DIR/payload.tar.gz"; then rm -rf "$TMP_DIR"; exit 1; fi
             if ! tar -xzf "$TMP_DIR/payload.tar.gz" -C "$PAYLOAD_DIR" 2>/dev/null; then
                 die "Failed to unpack payload of $PKG_NAME" "$TMP_DIR"
             fi
