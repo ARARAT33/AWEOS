@@ -731,3 +731,8 @@
 1. Read the exact-head Userland Validation result for this commit; confirm `test-awepkg-signing.sh` passes in `make test-shell`.
 2. Open the latest image/boot run page and read the boot-test failure summary/annotations; attribute the terminal fault to a kernel symbol.
 3. If userland is green and the boot fault is attributed, design the narrowly scoped boot fix with a regression test.
+
+
+### Run 2 correction note — accidental empty commit recorded honestly
+- While transcribing the keygen/sign changes, one push (commit 4125dc50) was created with byte-identical `scripts/awepkg.sh` content because the intended `$$` PID-suffix fix silently no-op'd; the correct one-character-class fix landed in the follow-up commit cef86128 (the sign fallback temp path now expands `$$` again). The empty commit is retained, not force-removed, per the no-history-rewrite rule.
+- Also verified on the pushed heads: `scripts/test-awepkg-signing.sh` retains its `$$` mktemp fallback and `scripts/build-rootfs.sh` contains no collapsed `$$` expansions. `bash -n` for all modified shell files is enforced by the existing `make test-shell` syntax loop in CI.
