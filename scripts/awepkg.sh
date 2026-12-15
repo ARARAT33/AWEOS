@@ -177,7 +177,7 @@ sign_payload() {
     fi
     verify_key="$(mktemp "${TMPDIR:-/tmp}/awepkg_vpub.XXXXXX" 2>/dev/null)"
     if [ -z "$verify_key" ]; then
-        verify_key="/tmp/awepkg_vpub.$"
+        verify_key="/tmp/awepkg_vpub.$$"
     fi
     if ! openssl pkey -in "$key" -pubout -out "$verify_key" >/dev/null 2>&1 \
         || ! openssl dgst -sha256 -verify "$verify_key" -signature "$sig_out" "$payload" >/dev/null 2>&1; then
