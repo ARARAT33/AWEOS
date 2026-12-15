@@ -186,6 +186,62 @@ done
 ln -sf /usr/bin/aweos-info "${ROOTFS_DIR}/usr/bin/aweos"
 ln -sf /usr/bin/aweos-info "${ROOTFS_DIR}/usr/bin/aweos-status"
 
+# ---- AWEOS package trust anchor provisioning (fail-closed) ----
+# /etc/awepkg/trusted.pub is the single root of trust for awepkg installs.
+# It is never committed and never generated inside the installed image by
+# default; it comes from the builder environment:
+#   AWEOS_AWEPKG_TRUST_ANCHOR=<path-to-public.pem>
+#       validate and install this public key as the rootfs trust anchor.
+#   AWEOS_AWEPKG_ROOTFS_KEYGEN=1
+#       generate a fresh throwaway keypair in build/awepkg-keys/ and use
+#       its public half as the anchor. Development/testing images only:
+#       the private key stays in the build tree and must never be shipped
+#       in any released artifact.
+# With neither set, no anchor is installed and awepkg keeps refusing all
+# signature-verified installs; the fail-closed default is preserved.
+AWEPKG_ETC="${ROOTFS_DIR}/etc/awepkg"
+mkdir -p "${AWEPKG_ETC}"
+
+if [ -n "${AWEOS_AWEPKG_TRUST_ANCHOR:-}" ]; then
+    test -s "${AWEOS_AWEPKG_TRUST_ANCHOR}" || { echo "ERROR: AWEOS_AWEPKG_TRUST_ANCHOR is set but missing/empty: ${AWEOS_AWEPKG_TRUST_ANCHOR}" >&2; exit 1; }
+    command -v openssl >/dev/null 2>&1 || { echo "ERROR: openssl is required to validate AWEOS_AWEPKG_TRUST_ANCHOR" >&2; exit 1; }
+    if ! openssl pkey -pubin -in "${AWEOS_AWEPKG_TRUST_ANCHOR}" -noout >/dev/null 2>&1; then
+        echo "ERROR: AWEOS_AWEPKG_TRUST_ANCHOR is not a valid public key: ${AWEOS_AWEPKG_TRUST_ANCHOR}" >&2
+        exit 1
+    fi
+    install -D -m 0644 "${AWEOS_AWEPKG_TRUST_ANCHOR}" "${AWEPKG_ETC}/trusted.pub"
+    echo "AWEOS package trust anchor provisioned from ${AWEOS_AWEPKG_TRUST_ANCHOR}"
+elif [ "${AWEOS_AWEPKG_ROOTFS_KEYGEN:-0}" = "1" ]; then
+    command -v openssl >/dev/null 2>&1 || { echo "ERROR: openssl is required for AWEOS_AWEPKG_ROOTFS_KEYGEN=1" >&2; exit 1; }
+    KEYS_DIR="${BUILD_DIR}/awepkg-keys"
+    if [ ! -s "${KEYS_DIR}/awepkg-signing-public.pem" ]; then
+        mkdir -p "${KEYS_DIR}"
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
+            -out "${KEYS_DIR}/awepkg-signing-private.pem" >/dev/null 2>&1 \
+            || { echo "ERROR: awepkg rootfs keygen failed" >&2; exit 1; }
+        openssl pkey -in "${KEYS_DIR}/awepkg-signing-private.pem" -pubout \
+            -out "${KEYS_DIR}/awepkg-signing-public.pem" >/dev/null 2>&1 \
+            || { echo "ERROR: awepkg rootfs public key derivation failed" >&2; exit 1; }
+        chmod 0600 "${KEYS_DIR}/awepkg-signing-private.pem"
+        chmod 0644 "${KEYS_DIR}/awepkg-signing-public.pem"
+        echo "Generated throwaway awepkg signing keys in ${KEYS_DIR} (keep the private key out of every shipped artifact)"
+    fi
+    install -D -m 0644 "${KEYS_DIR}/awepkg-signing-public.pem" "${AWEPKG_ETC}/trusted.pub"
+    echo "AWEOS package trust anchor provisioned from the build-local keypair ${KEYS_DIR}"
+else
+    echo "NOTE: no AWEOS_AWEPKG_TRUST_ANCHOR / AWEOS_AWEPKG_ROOTFS_KEYGEN set; /etc/awepkg/trusted.pub is NOT provisioned and awepkg installs stay fail-closed."
+fi
+
+cat > "${AWEPKG_ETC}/README" <<'AWEOF'
+/etc/awepkg/trusted.pub is the awepkg root of trust (RSA public key).
+It is provisioned by the image builder, never committed to the
+repository, never generated on the installed system. Packages whose
+manifest.sig does not verify against it are refused
+(AWEOS_AWEPKG_ALLOW_UNSIGNED=1 skips ONLY the signature check, never
+path safety). See docs/AOSIN-PACKAGE-SIGNING.md.
+AWEOF
+chmod 0644 "${AWEPKG_ETC}/README"
+
 cat > "${ROOTFS_DIR}/var/lib/awepkg/base-system.meta" <<'EOF'
 PKG_NAME=base-system
 PKG_VER=0.1.0

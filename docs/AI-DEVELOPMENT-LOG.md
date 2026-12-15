@@ -700,3 +700,34 @@
 1. Read the exact-head Userland Validation result for this commit; confirm `make test-shell` passes in CI with the fixed suite.
 2. If green, inspect the image/boot run separately and continue the boot-fault attribution from the terminal-fault annotation.
 3. Then provision the rootfs trust anchor and a documented package-signing flow.
+
+
+## 2026-12-15 run 2 — awepkg signing flow: keygen/sign tooling and fail-closed rootfs trust-anchor provisioning
+
+### Repository and CI state inspected
+- Default branch head 0413526a (Linux sync bot commit on top of 372f7f1a). The 2026-12-15 awepkg regression repair (47c9e7a) was verified in CI: Userland Validation run #964 **PASS** on that exact code head, closing the red `make test-shell` regression.
+- The x86_64 Build, Image and Boot Tests run #1035 on 47c9e7a still **FAILS** (13m 39s, far into the pipeline). This connector environment cannot read Actions run pages for that run (the commit/checks URL 404s, the REST API is blocked from automated access, and the Actions HTML carries no run links), so the failing boot/image step could not be read this run. The existing boot-fault attribution tools (attribute-fault-rip) must be read from the next run page or its step summary; no boot-path change is made here.
+
+### This run addresses the next recorded blocker: the unprovisioned trust anchor
+- The previous entry listed as remaining issue 1: `/etc/awepkg/trusted.pub` is not provisioned by the rootfs builder, so the shipped awepkg refuses all installs until an operator installs an anchor.
+
+### Changes (direct commit on the primary branch, matching precedent; no branches, PRs, force-pushes; no files under /linux touched)
+- `scripts/awepkg.sh` (v2.1.0): new fail-closed `keygen <dir>` command — RSA-3072 keypair generation via OpenSSL, refuses to overwrite an existing output directory, private key written mode 0600 with an explicit keep-offline message, public key derived and validated; new `sign <payload.tar.gz> <private.pem> <manifest.sig>` command — RSA-SHA256 detached signature with a signature round-trip verification (sign then verify against the derived public key) before success, so a broken signing setup can never ship a package that later fails trust-anchor verification; usage/help updated.
+- `scripts/build-rootfs.sh`: new fail-closed trust-anchor provisioning block for `/etc/awepkg/trusted.pub`. `AWEOS_AWEPKG_TRUST_ANCHOR=<public.pem>` validates the file is a real public key (openssl pkey -pubin) and installs it; `AWEOS_AWEPKG_ROOTFS_KEYGEN=1` generates a fresh throwaway keypair under `build/awepkg-keys/` (private key stays in the build tree, never shipped) and anchors its public half; with neither variable set, no anchor is installed and awepkg installs stay fail-closed. A README in `/etc/awepkg/` documents the anchor contract. No key material is committed anywhere in the repository.
+- `scripts/test-awepkg-signing.sh` (new): three-tier regression — keygen creates a valid keypair with private mode 0600 and refuses overwrite/no-arg; sign produces a signature that verifies against the public key and fails closed on missing key/payload; end-to-end (when tar+gzip exist): a package signed with the generated key installs against the provisioned anchor (payload file + metadata present) and a tampered payload carrying the original signature is refused with no metadata written. Skips with an explicit note when openssl is unavailable.
+- `Makefile`: the new regression is wired into `make test-shell`.
+- `docs/AOSIN-PACKAGE-SIGNING.md` (new): the full package-signing flow — trust model, key generation, package build/sign/install commands, trust-anchor provisioning variables, test coverage, and an honest not-implemented list (repository/registry with revocation, multiple anchors, key rotation, AOSIN store integration, payload sandboxing).
+
+### Validation status
+- This connector-only environment has no openssl/tar, so the new regression was NOT executed locally; it is exercised by the exact-head Userland Validation `make test-shell` step, which is the authoritative confirmation. No pass is claimed for this commit.
+- No kernel build, ISO build, or QEMU boot was run. No boot success is claimed.
+
+### Remaining issues (updated)
+1. The x86_64 image/boot workflow remains red; the failing step on head 47c9e7a could not be read from this environment. The next run must open the run page (or its step-summary annotations) and continue the terminal-fault attribution (`pc=0xffffffff8717c593`) before any boot-path change.
+2. Key rotation, revocation, multiple trusted anchors, a package repository/registry, AOSIN GUI/store integration, and payload sandboxing remain unimplemented.
+3. AYUI DRM/KMS backend, least-privilege session split, and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm `test-awepkg-signing.sh` passes in `make test-shell`.
+2. Open the latest image/boot run page and read the boot-test failure summary/annotations; attribute the terminal fault to a kernel symbol.
+3. If userland is green and the boot fault is attributed, design the narrowly scoped boot fix with a regression test.

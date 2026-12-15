@@ -104,6 +104,92 @@ validate_payload_tree() {
     return 0
 }
 
+# Generate a new RSA-3072 awepkg signing keypair. Refuses to overwrite an
+# existing output directory; the private key is written with mode 0600 and
+# must be kept offline. Only the public key is ever provisioned into a
+# rootfs trust anchor. See docs/AOSIN-PACKAGE-SIGNING.md.
+keygen_keys() {
+    out_dir="$1"
+    if [ -z "$out_dir" ]; then
+        echo "Usage: awepkg keygen <output_dir>" >&2
+        return 1
+    fi
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "Error: openssl is not available; cannot generate signing keys." >&2
+        return 1
+    fi
+    if [ -e "$out_dir" ]; then
+        echo "Error: '$out_dir' already exists; refusing to overwrite signing keys." >&2
+        return 1
+    fi
+    if ! mkdir -p "$out_dir"; then
+        echo "Error: cannot create $out_dir" >&2
+        return 1
+    fi
+    priv="$out_dir/awepkg-signing-private.pem"
+    pub="$out_dir/awepkg-signing-public.pem"
+    if ! openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$priv" >/dev/null 2>&1; then
+        rm -rf "$out_dir"
+        echo "Error: key generation failed." >&2
+        return 1
+    fi
+    if ! openssl pkey -in "$priv" -pubout -out "$pub" >/dev/null 2>&1; then
+        rm -rf "$out_dir"
+        echo "Error: public key derivation failed." >&2
+        return 1
+    fi
+    chmod 0600 "$priv"
+    chmod 0644 "$pub"
+    echo "AWEOS awepkg signing keypair generated:"
+    echo "  private (keep offline, mode 0600): $priv"
+    echo "  public  (provision as trust anchor): $pub"
+    return 0
+}
+
+# Sign a payload.tar.gz with an awepkg private key, producing manifest.sig.
+# The result is verified against the public half of the same key before
+# success, so a broken signing setup can never ship a package that later
+# fails trust-anchor verification.
+sign_payload() {
+    payload="$1"
+    key="$2"
+    sig_out="$3"
+    if [ -z "$payload" ] || [ -z "$key" ] || [ -z "$sig_out" ]; then
+        echo "Usage: awepkg sign <payload.tar.gz> <private.pem> <manifest.sig>" >&2
+        return 1
+    fi
+    if ! command -v openssl >/dev/null 2>&1; then
+        echo "Error: openssl is not available; cannot sign packages." >&2
+        return 1
+    fi
+    if [ ! -s "$payload" ]; then
+        echo "Error: payload not found or empty: $payload" >&2
+        return 1
+    fi
+    if [ ! -s "$key" ]; then
+        echo "Error: signing key not found or empty: $key" >&2
+        return 1
+    fi
+    if ! openssl dgst -sha256 -sign "$key" -out "$sig_out" "$payload" >/dev/null 2>&1; then
+        rm -f "$sig_out"
+        echo "Error: signing failed." >&2
+        return 1
+    fi
+    verify_key="$(mktemp "${TMPDIR:-/tmp}/awepkg_vpub.XXXXXX" 2>/dev/null)"
+    if [ -z "$verify_key" ]; then
+        verify_key="/tmp/awepkg_vpub.$"
+    fi
+    if ! openssl pkey -in "$key" -pubout -out "$verify_key" >/dev/null 2>&1 \
+        || ! openssl dgst -sha256 -verify "$verify_key" -signature "$sig_out" "$payload" >/dev/null 2>&1; then
+        rm -f "$verify_key" "$sig_out"
+        echo "Error: signature round-trip verification failed; signature file removed." >&2
+        return 1
+    fi
+    rm -f "$verify_key"
+    echo "Signed $payload -> $sig_out (RSA-SHA256)."
+    return 0
+}
+
 case "$CMD" in
     list)
         echo "========================================"
@@ -243,11 +329,22 @@ case "$CMD" in
         echo "Successfully removed package '$ARG'."
         ;;
 
+    keygen)
+        keygen_keys "$ARG" || exit 1
+        ;;
+
+    sign)
+        # awepkg sign <payload.tar.gz> <private.pem> <output.sig>
+        sign_payload "$ARG" "${3:-}" "${4:-}" || exit 1
+        ;;
+
     *)
-        echo "AWEOS Package Manager (awepkg) v2.0.0"
-        echo "Usage: awepkg {list|info|install|remove|help} [target]"
+        echo "AWEOS Package Manager (awepkg) v2.1.0"
+        echo "Usage: awepkg {list|info|install|remove|keygen|sign|help} [args]"
         echo ""
         echo "install requires a signed .awe package (manifest.meta + payload.tar.gz +"
         echo "manifest.sig) and the trust anchor $TRUST_ANCHOR."
+        echo "keygen <dir>  generate an RSA-3072 signing keypair (private 0600, keep offline)"
+        echo "sign <payload.tar.gz> <private.pem> <manifest.sig>  sign a payload for a .awe package"
         ;;
 esac
