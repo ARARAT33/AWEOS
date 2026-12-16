@@ -12,6 +12,7 @@ args_file="$tmp_root/xorriso-args.txt"
 
 mkdir -p "$work/Bootloader/x86_64" "$work/build/linux-x86_64/arch/x86/boot" "$bin"
 cp "$repo_root/scripts/build-iso.sh" "$work/scripts-build-iso.sh"
+cp "$repo_root/scripts/awe-verify-sha256.sh" "$work/awe-verify-sha256.sh"
 
 for file in limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin BOOTX64.EFI limine.conf; do
     printf 'mock %s\n' "$file" > "$work/Bootloader/x86_64/$file"

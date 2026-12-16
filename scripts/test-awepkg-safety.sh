@@ -80,6 +80,13 @@ printf 'x\n' > "$tmp_root/s/root/usr/bin/real"
 ln -sf /etc/shadow "$tmp_root/s/root/usr/bin/link"
 helper_reject "symlink payload" validate_payload_tree "$tmp_root/s/root"
 
+if command -v mkfifo >/dev/null 2>&1; then
+    mkdir -p "$tmp_root/f/root/usr/bin"
+    printf 'x\n' > "$tmp_root/f/root/usr/bin/real"
+    mkfifo "$tmp_root/f/root/usr/bin/pipe"
+    helper_reject "fifo payload" validate_payload_tree "$tmp_root/f/root"
+fi
+
 # A literal '..' directory cannot exist on a real filesystem ('usr/..'
 # resolves to the parent), so the '..' guarantee must be tested at the
 # archive member-list level, which is where traversal actually enters.
@@ -227,4 +234,58 @@ expect_pass "remove with unsafe file list still runs" \
     env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" remove badpkg
 test ! -e "$sysroot/usr/bin/demo-app" || { echo "FAIL: relative-list file was not removed" >&2; exit 1; }
 test ! -e "$sysroot/var/lib/awepkg/badpkg.meta" || { echo "FAIL: metadata not removed" >&2; exit 1; }
+
+# 9. A payload.tar.gz without a root/ tree installs nothing: it must
+#    be refused, not registered as a successful install.
+mkdir -p "$tmp_root/noroot/usr/bin"
+printf 'x\n' > "$tmp_root/noroot/usr/bin/app"
+make_pkg "$tmp_root/noroot.awe" noroot "" "$tmp_root/noroot"
+expect_fail "payload without root/ tree must be refused" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" AWEOS_AWEPKG_ALLOW_UNSIGNED=1 sh "$awepkg" install "$tmp_root/noroot.awe"
+test ! -e "$sysroot/var/lib/awepkg/noroot.meta" || { echo "FAIL: rootless payload registered as installed" >&2; exit 1; }
+
+# 10. An empty root/ tree is likewise refused.
+mkdir -p "$tmp_root/emptyroot/root"
+make_pkg "$tmp_root/emptyroot.awe" emptyroot "" "$tmp_root/emptyroot"
+expect_fail "empty root/ tree must be refused" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" AWEOS_AWEPKG_ALLOW_UNSIGNED=1 sh "$awepkg" install "$tmp_root/emptyroot.awe"
+test ! -e "$sysroot/var/lib/awepkg/emptyroot.meta" || { echo "FAIL: empty payload registered as installed" >&2; exit 1; }
+
+# 11. Unknown commands and extra arguments are usage errors, not
+#     help-with-exit-0 fake success.
+expect_fail "unknown command must fail" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" frobnicate
+expect_fail "extra install argument must fail" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" install "$tmp_root/noroot.awe" extra
+expect_pass "explicit help succeeds" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" help
+
+# 12. remove must not follow a symlinked parent directory out of the
+#     sysroot, and a legitimate 'foo..bar' filename is removable.
+mkdir -p "$tmp_root/outside" "$sysroot/usr/bin"
+printf 'keep\n' > "$tmp_root/outside/keep.txt"
+ln -sfn "$tmp_root/outside" "$sysroot/linkdir"
+printf 'x\n' > "$sysroot/usr/bin/foo..bar"
+cat > "$sysroot/var/lib/awepkg/linkpkg.meta" <<EOF
+PKG_NAME=linkpkg
+PKG_VER=1.0
+EOF
+printf '%s\n' 'linkdir/keep.txt' 'usr/bin/foo..bar' > "$sysroot/var/lib/awepkg/linkpkg.files"
+expect_pass "remove with symlinked parent entry runs" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" remove linkpkg
+test -f "$tmp_root/outside/keep.txt" || { echo "FAIL: remove followed symlink out of sysroot" >&2; exit 1; }
+test ! -e "$sysroot/usr/bin/foo..bar" || { echo "FAIL: foo..bar file was not removed" >&2; exit 1; }
+
+# 13. A removal that actually fails (entry is a directory) is
+#     reported as failure and keeps metadata for retry.
+mkdir -p "$sysroot/usr/bin/adir"
+cat > "$sysroot/var/lib/awepkg/dirpkg.meta" <<EOF
+PKG_NAME=dirpkg
+PKG_VER=1.0
+EOF
+printf '%s\n' 'usr/bin/adir' > "$sysroot/var/lib/awepkg/dirpkg.files"
+expect_fail "remove of a directory entry must fail honestly" \
+    env AWEOS_AWEPKG_ROOT="$sysroot" sh "$awepkg" remove dirpkg
+test -f "$sysroot/var/lib/awepkg/dirpkg.meta" || { echo "FAIL: metadata dropped after failed removal" >&2; exit 1; }
+
 echo "PASS: awepkg fail-closed install/remove safety"
