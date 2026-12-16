@@ -23,6 +23,13 @@ ROOTFS_IMG="${BUILD_DIR}/rootfs.img"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# Presence predicates: bare [ -x ] is true for directories and bare
+# [ -s ] is true for directories too, so a directory/zero-byte file
+# staged where a binary/file belongs must not count. Symlinks are
+# followed, so a symlinked real binary/file still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
+
 case "${BUILD_DIR}" in
     ''|/|.|..) die "refusing unsafe BUILD_DIR '${BUILD_DIR}'" ;;
 esac
@@ -32,16 +39,16 @@ esac
 
 # Validate everything before modifying the staging tree or the image.
 test -d "${ROOTFS_DIR}" || die "rootfs staging tree missing: ${ROOTFS_DIR}"
-test -s "${BZIMAGE}" || die "kernel bzImage missing or empty: ${BZIMAGE}"
-test -s "${INITRAMFS}" || die "initramfs missing or empty: ${INITRAMFS}"
+regular_file "${BZIMAGE}" || die "kernel bzImage missing or empty: ${BZIMAGE}"
+regular_file "${INITRAMFS}" || die "initramfs missing or empty: ${INITRAMFS}"
 for asset in limine-bios.sys BOOTX64.EFI; do
-    test -s "${BOOTLOADER_DIR}/${asset}" \
+    regular_file "${BOOTLOADER_DIR}/${asset}" \
         || die "required Limine asset missing or empty: ${BOOTLOADER_DIR}/${asset}"
 done
 test -n "${LIMINE_TOOL}" \
     || die "limine host utility is required; set LIMINE_TOOL=/path/to/limine or install it in PATH"
 LIMINE_RESOLVED="$(readlink -f -- "${LIMINE_TOOL}" 2>/dev/null || true)"
-test -n "${LIMINE_RESOLVED}" && test -x "${LIMINE_RESOLVED}" \
+test -n "${LIMINE_RESOLVED}" && executable_file "${LIMINE_RESOLVED}" \
     || die "limine host utility is not an executable file: ${LIMINE_TOOL}"
 for tool in dd mke2fs mktemp; do
     command -v "${tool}" >/dev/null 2>&1 || die "${tool} is required to finalize the rootfs image"
@@ -70,7 +77,7 @@ stage_file() {
     stage_pairs+=("${tmp}"$'\t'"${dest}")
     cp -- "${src}" "${tmp}"
     [ -z "${mode}" ] || chmod "${mode}" "${tmp}"
-    test -s "${tmp}" || die "staged file is empty: ${dest}"
+    regular_file "${tmp}" || die "staged file is empty: ${dest}"
 }
 
 stage_file "${BZIMAGE}" "${ROOTFS_DIR}/boot/bzImage"
@@ -90,7 +97,7 @@ ROOTFS_IMG_TMP="$(mktemp "${BUILD_DIR}/.rootfs.img.finalize.XXXXXX")"
 trap 'rm -f -- "${ROOTFS_IMG_TMP}"' EXIT
 dd if=/dev/zero of="${ROOTFS_IMG_TMP}" bs=1M count="${IMG_SIZE_MB}" status=none
 mke2fs -t ext4 -F -d "${ROOTFS_DIR}" "${ROOTFS_IMG_TMP}" >/dev/null
-test -s "${ROOTFS_IMG_TMP}" || die "finalized rootfs image is empty; previous image left untouched"
+regular_file "${ROOTFS_IMG_TMP}" || die "finalized rootfs image is empty; previous image left untouched"
 mv -f -- "${ROOTFS_IMG_TMP}" "${ROOTFS_IMG}"
 trap - EXIT
 

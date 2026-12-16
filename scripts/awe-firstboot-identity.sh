@@ -46,15 +46,21 @@ IDENTITY_BIN="${AWEOS_DEVICE_IDENTITY_BIN:-}"
 if [ -z "$IDENTITY_BIN" ]; then
     if command -v awe-device-identity >/dev/null 2>&1; then
         IDENTITY_BIN="awe-device-identity"
-    elif [ -x /usr/bin/awe-device-identity ]; then
+    elif [ -f /usr/bin/awe-device-identity ] && [ -s /usr/bin/awe-device-identity ] && [ -x /usr/bin/awe-device-identity ]; then
         IDENTITY_BIN="/usr/bin/awe-device-identity"
     else
         echo "ERROR: awe-device-identity not found; cannot create or verify a local device identity (fail-closed)" >&2
         exit 1
     fi
 fi
-[ -x "$IDENTITY_BIN" ] || command -v "$IDENTITY_BIN" >/dev/null 2>&1 || {
-    echo "ERROR: awe-device-identity is not executable: ${IDENTITY_BIN}" >&2; exit 1; }
+# A path must be a non-empty executable regular file (bare [ -x ] is
+# true for directories; an empty executable runs nothing and would
+# fake identity creation). A bare name is resolved via PATH.
+case "$IDENTITY_BIN" in
+    */*) { [ -f "$IDENTITY_BIN" ] && [ -s "$IDENTITY_BIN" ] && [ -x "$IDENTITY_BIN" ]; } ;;
+    *) command -v "$IDENTITY_BIN" >/dev/null 2>&1 ;;
+esac || {
+    echo "ERROR: awe-device-identity is not an executable regular file: ${IDENTITY_BIN}" >&2; exit 1; }
 
 KEY_FILE="${STATE_DIR}/device.key.pem"
 RECORD_FILE="${STATE_DIR}/device-identity.json"

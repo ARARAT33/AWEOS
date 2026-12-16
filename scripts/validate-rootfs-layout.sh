@@ -9,6 +9,17 @@ fail() {
     exit 1
 }
 
+# A binary counts only as a non-empty executable REGULAR file: bare
+# [ -x ] is true for directories (search permission) and a zero-byte
+# chmod +x file executes nothing, so either staged at /sbin/init,
+# /bin/busybox, a /usr/bin helper, or the AWENET client would validate
+# an image that cannot boot or has no real client. Symlinks are
+# followed, so a symlinked real binary still counts. The same applies
+# to required files: bare [ -s ] is true for a directory (its size is
+# non-zero), so a directory must not count as a config/binary file.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
+
 [ -d "${ROOTFS_DIR}" ] || fail "rootfs directory is missing: ${ROOTFS_DIR}"
 
 for required_dir in bin dev etc home proc root run sbin sys tmp usr/bin usr/lib usr/share/applications var/log; do
@@ -29,16 +40,19 @@ for required_file in \
     usr/bin/awe-firstboot-identity \
     usr/bin/aweos-diagnostics \
     etc/33id/33id.json; do
-    [ -s "${ROOTFS_DIR}/${required_file}" ] || fail "required rootfs file is missing or empty: /${required_file}"
+    regular_file "${ROOTFS_DIR}/${required_file}" || fail "required rootfs file is missing or empty: /${required_file}"
 done
 
-[ -x "${ROOTFS_DIR}/sbin/init" ] || fail "/sbin/init is not executable"
-[ -x "${ROOTFS_DIR}/bin/busybox" ] || fail "/bin/busybox is not executable"
+executable_file "${ROOTFS_DIR}/sbin/init" || fail "/sbin/init is not an executable regular file"
+executable_file "${ROOTFS_DIR}/bin/busybox" || fail "/bin/busybox is not an executable regular file"
 # Absolute applet symlinks resolve inside the image, not on the build host.
-[ -e "${ROOTFS_DIR}/bin/sh" ] || [ -L "${ROOTFS_DIR}/bin/sh" ] || fail "/bin/sh (login shell from /etc/passwd) is missing"
+# A symlink is accepted as before (its absolute target resolves inside
+# the image, not on the build host), but a directory/empty file staged
+# at /bin/sh is not a login shell.
+executable_file "${ROOTFS_DIR}/bin/sh" || [ -L "${ROOTFS_DIR}/bin/sh" ] || fail "/bin/sh (login shell from /etc/passwd) is missing or not an executable regular file"
 for helper in aweui aweos-info aweos-diagnostics awepkg awe-device-identity \
     awe-device-approval awe-firstboot-identity awe-awenet-status awe-packages-status awe-system-status awe-verify-sha256; do
-    [ -x "${ROOTFS_DIR}/usr/bin/${helper}" ] || fail "/usr/bin/${helper} is missing or not executable"
+    executable_file "${ROOTFS_DIR}/usr/bin/${helper}" || fail "/usr/bin/${helper} is missing or not an executable regular file"
 done
 
 # Permissions that are security-relevant, not just existence.
@@ -54,14 +68,14 @@ grep -Eq '"project"[[:space:]]*:[[:space:]]*"AWEOS"' "${ROOTFS_DIR}/etc/33id/33i
 
 # AWENET surface must stay honest: enabled requires a real client binary.
 awenet_conf="${ROOTFS_DIR}/etc/aweos/awenet.conf"
-[ -s "${awenet_conf}" ] || fail "required rootfs file is missing or empty: /etc/aweos/awenet.conf"
+regular_file "${awenet_conf}" || fail "required rootfs file is missing or empty: /etc/aweos/awenet.conf"
 if grep -qx 'AWENET_ENABLED=true' "${awenet_conf}"; then
     awenet_client="$(sed -n 's/^AWENET_CLIENT=//p' "${awenet_conf}" | head -n 1)"
     case "${awenet_client}" in
         ''|none|*/*) fail "AWENET_ENABLED=true but AWENET_CLIENT '${awenet_client}' is not a client binary name" ;;
     esac
-    [ -x "${ROOTFS_DIR}/usr/bin/${awenet_client}" ] \
-        || fail "AWENET_ENABLED=true but /usr/bin/${awenet_client} is missing or not executable"
+    executable_file "${ROOTFS_DIR}/usr/bin/${awenet_client}" \
+        || fail "AWENET_ENABLED=true but /usr/bin/${awenet_client} is missing or not an executable regular file"
 elif ! grep -qx 'AWENET_ENABLED=false' "${awenet_conf}"; then
     fail "/etc/aweos/awenet.conf must set AWENET_ENABLED=true or false explicitly"
 fi
@@ -84,10 +98,11 @@ fi
 # openssl absence is an allowed, loudly-reported build choice (see
 # build-rootfs.sh AWEOS_REQUIRE_OPENSSL), but a present-but-unusable
 # binary would make first-boot generation fail confusingly.
-if [ -e "${ROOTFS_DIR}/usr/bin/openssl" ] && [ ! -x "${ROOTFS_DIR}/usr/bin/openssl" ]; then
-    fail "/usr/bin/openssl exists but is not executable; first-boot identity generation would fail"
+if { [ -e "${ROOTFS_DIR}/usr/bin/openssl" ] || [ -L "${ROOTFS_DIR}/usr/bin/openssl" ]; } \
+    && ! executable_file "${ROOTFS_DIR}/usr/bin/openssl"; then
+    fail "/usr/bin/openssl exists but is not an executable regular file; first-boot identity generation would fail"
 fi
-if [ ! -e "${ROOTFS_DIR}/usr/bin/openssl" ]; then
+if [ ! -e "${ROOTFS_DIR}/usr/bin/openssl" ] && [ ! -L "${ROOTFS_DIR}/usr/bin/openssl" ]; then
     echo "NOTE: /usr/bin/openssl absent from rootfs; first-boot device identity generation will report not-available and fail closed."
 fi
 
@@ -96,8 +111,9 @@ fi
 if grep -rIlq 'BEGIN [A-Z ]*PRIVATE KEY' "${ROOTFS_DIR}/etc" "${ROOTFS_DIR}/var/lib/33id" 2>/dev/null; then
     fail "private key material found under /etc or /var/lib/33id in the rootfs; refusing to ship it"
 fi
-if [ -e "${ROOTFS_DIR}/etc/awepkg/trusted.pub" ] && [ ! -s "${ROOTFS_DIR}/etc/awepkg/trusted.pub" ]; then
-    fail "/etc/awepkg/trusted.pub exists but is empty"
+if { [ -e "${ROOTFS_DIR}/etc/awepkg/trusted.pub" ] || [ -L "${ROOTFS_DIR}/etc/awepkg/trusted.pub" ]; } \
+    && ! regular_file "${ROOTFS_DIR}/etc/awepkg/trusted.pub"; then
+    fail "/etc/awepkg/trusted.pub exists but is empty or not a regular file"
 fi
 
 awk -F: 'BEGIN { ok=0 } $1 == "aweos" && $3 == "1000" { ok=1 } END { exit ok ? 0 : 1 }' "${ROOTFS_DIR}/etc/passwd" \

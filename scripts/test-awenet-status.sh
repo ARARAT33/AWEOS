@@ -52,6 +52,42 @@ printf 'AWENET_CLIENT=/etc/passwd\n' > "$tmp_root/bad/etc/aweos/awenet.conf"
 run "$tmp_root/bad"; [ "$rc" -eq 2 ] || fail "path client value exit $rc != 2"
 printf 'AWENET_BOGUS=1\n' > "$tmp_root/bad/etc/aweos/awenet.conf"
 run "$tmp_root/bad"; [ "$rc" -eq 2 ] || fail "unknown key exit $rc != 2"
+# '.'/'..' contain no slash but resolve to directories: parse errors,
+# never an installed client.
+for dot in . ..; do
+    printf 'AWENET_ENABLED=true\nAWENET_CLIENT=%s\n' "$dot" > "$tmp_root/bad/etc/aweos/awenet.conf"
+    run "$tmp_root/bad"; [ "$rc" -eq 2 ] || fail "client '$dot' exit $rc != 2"
+done
+
+# A directory (or symlink to one, or a non-executable file) at the
+# client path is NOT an installed client: bare [ -x ] is true for
+# directories, which used to report CONNECTED-UNVERIFIED exit 0.
+mkdir -p "$tmp_root/dirclient/etc/aweos" "$tmp_root/dirclient/usr/bin/awenetd"
+printf 'AWENET_ENABLED=true\nAWENET_CLIENT=awenetd\n' > "$tmp_root/dirclient/etc/aweos/awenet.conf"
+run "$tmp_root/dirclient"; [ "$rc" -eq 4 ] || fail "directory client exit $rc != 4: $out"
+case "$out" in *MISCONFIGURED*) ;; *) fail "directory client output: $out" ;; esac
+case "$out" in *CONNECTED*) fail "directory client claimed connectivity" ;; esac
+set +e; out="$(sh "$status" --root "$tmp_root/dirclient" --json 2>&1)"; rc=$?; set -e
+[ "$rc" -eq 4 ] || fail "directory client json exit $rc != 4"
+case "$out" in *'"clientInstalled":false'*) ;; *) fail "directory client json claims installed: $out" ;; esac
+# Disabled + directory client: NOT-CONNECTED, and not "installed".
+printf 'AWENET_ENABLED=false\nAWENET_CLIENT=awenetd\n' > "$tmp_root/dirclient/etc/aweos/awenet.conf"
+run "$tmp_root/dirclient"; [ "$rc" -eq 3 ] || fail "disabled directory client exit $rc != 3"
+case "$out" in *"is installed but"*) fail "directory client reported installed while disabled" ;; esac
+# Symlink to a directory and non-executable regular file: same.
+mkdir -p "$tmp_root/linkclient/etc/aweos" "$tmp_root/linkclient/usr/bin" "$tmp_root/linkclient/elsewhere"
+ln -s "$tmp_root/linkclient/elsewhere" "$tmp_root/linkclient/usr/bin/awenetd"
+printf 'AWENET_ENABLED=true\nAWENET_CLIENT=awenetd\n' > "$tmp_root/linkclient/etc/aweos/awenet.conf"
+run "$tmp_root/linkclient"; [ "$rc" -eq 4 ] || fail "symlink-to-directory client exit $rc != 4: $out"
+rm "$tmp_root/linkclient/usr/bin/awenetd"
+printf '#!/bin/sh\nexit 0\n' > "$tmp_root/linkclient/usr/bin/awenetd"; chmod 0644 "$tmp_root/linkclient/usr/bin/awenetd"
+run "$tmp_root/linkclient"; [ "$rc" -eq 4 ] || fail "non-executable client exit $rc != 4: $out"
+# Symlink to a real executable regular file stays a valid client.
+printf '#!/bin/sh\nexit 0\n' > "$tmp_root/linkclient/elsewhere/awenetd-real"; chmod 0755 "$tmp_root/linkclient/elsewhere/awenetd-real"
+rm "$tmp_root/linkclient/usr/bin/awenetd"
+ln -s "$tmp_root/linkclient/elsewhere/awenetd-real" "$tmp_root/linkclient/usr/bin/awenetd"
+run "$tmp_root/linkclient"; [ "$rc" -eq 0 ] || fail "symlink-to-executable client exit $rc != 0: $out"
+case "$out" in *"CONNECTED-UNVERIFIED"*) ;; *) fail "symlink-to-executable output: $out" ;; esac
 
 # --json: same states/exit codes, one parseable object, never proven.
 run_json() { set +e; out="$(sh "$status" --root "$1" --json 2>&1)"; rc=$?; set -e; }

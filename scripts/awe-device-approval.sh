@@ -115,7 +115,12 @@ verify_sig() { # payload signature-b64url publickey-b64url
     rc=$?; rm -rf "$tmpd"; return $rc
 }
 require_identity() {
-    [ -f "$KEY_FILE" ] && [ -f "$RECORD_FILE" ] \
+    # Symlinked state dir/key/record are never trusted: they would
+    # make signing use, and grants bind to, files outside the state
+    # directory (same rule as awe-device-identity/awe-firstboot).
+    [ ! -L "$STATE_DIR" ] && [ ! -L "$KEY_FILE" ] && [ ! -L "$RECORD_FILE" ] \
+        || die "identity state directory, key, or record is a symlink in ${STATE_DIR}; refusing (fail-closed)"
+    [ -f "$KEY_FILE" ] && [ -s "$KEY_FILE" ] && [ -f "$RECORD_FILE" ] && [ -s "$RECORD_FILE" ] \
         || die "no local device identity in ${STATE_DIR} (run awe-device-identity init first)"
     mode="$(stat -c '%a' "$KEY_FILE" 2>/dev/null || echo "")"
     [ "$mode" = "600" ] || die "private key permissions are '${mode:-unknown}', expected 600; refusing"
@@ -123,16 +128,44 @@ require_identity() {
     REC_PUB="$(json_field "$RECORD_FILE" publicKey)"
     rec_status="$(json_field "$RECORD_FILE" status)"
     rec_algo="$(json_field "$RECORD_FILE" algorithm)"
+    rec_kind="$(json_field "$RECORD_FILE" kind)"
+    rec_approval="$(json_field "$RECORD_FILE" approval)"
     [ -n "$REC_ID" ] && [ -n "$REC_PUB" ] || die "identity record is incomplete"
     [ "$rec_status" = "local-unapproved" ] \
         || die "unexpected identity status '${rec_status}'; only local-unapproved is supported"
     [ "$rec_algo" = "Ed25519" ] || die "unexpected identity algorithm '${rec_algo}'"
+    [ "$rec_kind" = "aweos-device-identity" ] \
+        || die "unexpected identity record kind '${rec_kind}'"
+    [ "$rec_approval" = "not-approved" ] \
+        || die "unexpected identity approval '${rec_approval}'; a local identity is never approved"
     case "$REC_ID" in
         33id:ed25519:*) [ "${#REC_ID}" -eq 56 ] || die "identityId has unexpected length" ;;
         *) die "identityId is not a 33id:ed25519: identifier" ;;
     esac
     case "$REC_PUB" in *[!A-Za-z0-9_-]*) die "publicKey is not base64url" ;; esac
     [ "${#REC_PUB}" -eq 43 ] || die "publicKey has unexpected length"
+    # Bind the record to the actual private key before signing
+    # anything with it: the key must really be Ed25519 (44-byte
+    # SPKI; X25519 is also 44 bytes, hence the header check) and
+    # the record's identityId/publicKey must derive from it. A
+    # swapped key or forged record must fail here, not produce a
+    # request/grant that binds one identity to another's key.
+    header="$(openssl pkey -in "$KEY_FILE" -text -noout 2>/dev/null | head -n 1)"
+    case "$header" in
+        "ED25519 Private-Key:"*) ;;
+        *) die "private key at ${KEY_FILE} is not an Ed25519 key; refusing" ;;
+    esac
+    der_len="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null | wc -c | tr -d ' ')"
+    [ "$der_len" = "44" ] \
+        || die "private key at ${KEY_FILE} does not have the 44-byte Ed25519 public-key form; refusing"
+    key_pub="$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null \
+        | tail -c 32 | b64url)"
+    key_id="33id:ed25519:$(openssl pkey -in "$KEY_FILE" -pubout -outform DER 2>/dev/null \
+        | tail -c 32 | openssl dgst -sha256 -binary | b64url)"
+    [ "$REC_PUB" = "$key_pub" ] \
+        || die "identity record publicKey does not match the private key; refusing"
+    [ "$REC_ID" = "$key_id" ] \
+        || die "identity record identityId does not match the private key; refusing"
 }
 request_payload() { # id challenge issued_epoch expires_epoch
     printf '33id-proof-v1\n%s\n%s\n%s\n%s\n%s' "$1" "$2" "$AUDIENCE" "$3" "$4"
@@ -141,7 +174,9 @@ grant_payload() { # id challenge scope granted_epoch expires_epoch
     printf '33id-local-grant-v1\n%s\n%s\n%s\n%s\n%s' "$1" "$2" "$3" "$4" "$5"
 }
 check_request() { # sets REQ_* ; fail-closed
-    [ -f "$REQUEST_FILE" ] || die "no approval request at ${REQUEST_FILE} (run: awe-device-approval request)"
+    [ ! -L "$REQUEST_FILE" ] \
+        || die "approval request is a symlink (${REQUEST_FILE}); refusing to trust it (fail-closed)"
+    { [ -f "$REQUEST_FILE" ] && [ -s "$REQUEST_FILE" ]; } || die "no approval request at ${REQUEST_FILE} (run: awe-device-approval request)"
     REQ_ID="$(json_field "$REQUEST_FILE" identityId)"
     REQ_PUB="$(json_field "$REQUEST_FILE" publicKey)"
     REQ_CHALLENGE="$(json_field "$REQUEST_FILE" challenge)"
@@ -255,7 +290,9 @@ EOF
     ;;
 verify)
     require_identity
-    [ -f "$GRANT_FILE" ] || die "no local grant at ${GRANT_FILE} (device is local-unapproved)"
+    [ ! -L "$GRANT_FILE" ] \
+        || die "approval grant is a symlink (${GRANT_FILE}); refusing to trust it (fail-closed)"
+    { [ -f "$GRANT_FILE" ] && [ -s "$GRANT_FILE" ]; } || die "no local grant at ${GRANT_FILE} (device is local-unapproved)"
     g_id="$(json_field "$GRANT_FILE" identityId)"
     g_challenge="$(json_field "$GRANT_FILE" challenge)"
     g_scope="$(json_field "$GRANT_FILE" scope)"
@@ -291,8 +328,10 @@ verify)
     echo "Local grant valid: scope '${g_scope}', expires $(iso_of "$g_expires") (approved-local-only; NOT remote authentication)."
     ;;
 show)
-    [ -f "$GRANT_FILE" ] && cat "$GRANT_FILE" \
-        || { [ -f "$REQUEST_FILE" ] && cat "$REQUEST_FILE" || die "no approval request or grant in ${STATE_DIR}"; }
+    [ ! -L "$GRANT_FILE" ] && [ ! -L "$REQUEST_FILE" ] \
+        || die "approval request/grant is a symlink in ${STATE_DIR}; refusing to trust it (fail-closed)"
+    { [ -f "$GRANT_FILE" ] && [ -s "$GRANT_FILE" ]; } && cat "$GRANT_FILE" \
+        || { { [ -f "$REQUEST_FILE" ] && [ -s "$REQUEST_FILE" ]; } && cat "$REQUEST_FILE" || die "no approval request or grant in ${STATE_DIR}"; }
     ;;
 esac
 exit 0

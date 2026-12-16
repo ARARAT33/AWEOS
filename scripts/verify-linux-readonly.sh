@@ -8,8 +8,8 @@ if [ ! -d "${LINUX_DIR}" ]; then
     exit 1
 fi
 
-if [ ! -f "${LINUX_DIR}/Makefile" ]; then
-    echo "ERROR: ${LINUX_DIR}/Makefile does not exist!" >&2
+if [ ! -f "${LINUX_DIR}/Makefile" ] || [ ! -s "${LINUX_DIR}/Makefile" ]; then
+    echo "ERROR: ${LINUX_DIR}/Makefile does not exist or is empty!" >&2
     exit 1
 fi
 

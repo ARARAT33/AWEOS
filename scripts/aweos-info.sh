@@ -164,11 +164,13 @@ case "$CMD" in
             sibling_sh="$(dirname "$0")/aweos-diagnostics.sh"
             if command -v aweos-diagnostics >/dev/null 2>&1; then
                 diag="aweos-diagnostics"
-            elif [ -x "$sibling" ]; then
+            elif [ -f "$sibling" ] && [ -s "$sibling" ] && [ -x "$sibling" ]; then
                 diag="$sibling"
-            elif [ -f "$sibling_sh" ]; then
+            elif [ -f "$sibling_sh" ] && [ -s "$sibling_sh" ]; then
+                # An empty .sh run via sh exits 0: that is not a
+                # diagnostics pass, so it must not be selected.
                 diag="$sibling_sh"; diag_via_sh=1
-            elif [ -x /usr/bin/aweos-diagnostics ]; then
+            elif [ -f /usr/bin/aweos-diagnostics ] && [ -s /usr/bin/aweos-diagnostics ] && [ -x /usr/bin/aweos-diagnostics ]; then
                 diag="/usr/bin/aweos-diagnostics"
             else
                 echo "ERROR: aweos-diagnostics not found; system health is NOT verified" >&2

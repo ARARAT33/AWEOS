@@ -92,7 +92,9 @@ single_line() { case "$1" in *"
 find_helper() { # name -> path or empty
     for cand in "$(dirname "$0")/$1.sh" "$(dirname "$0")/$1" \
                 "$(prefix "/usr/bin/$1")"; do
-        if [ -f "$cand" ]; then printf '%s' "$cand"; return 0; fi
+        # Non-empty regular file only: an empty helper run via sh
+        # exits 0, and a directory is not a helper at all.
+        if [ -f "$cand" ] && [ -s "$cand" ]; then printf '%s' "$cand"; return 0; fi
     done
     return 0
 }

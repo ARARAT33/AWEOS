@@ -18,7 +18,8 @@ fail() {
 [ -d "${ROOTFS_DIR}" ] || fail "rootfs directory is missing: ${ROOTFS_DIR}"
 
 config="${ROOTFS_DIR}/etc/aweos/config"
-[ -s "${config}" ] || fail "required rootfs file is missing or empty: /etc/aweos/config"
+# Non-empty regular file: bare [ -s ] is true for a directory.
+{ [ -f "${config}" ] && [ -s "${config}" ]; } || fail "required rootfs file is missing or empty: /etc/aweos/config"
 grep -qx 'DESKTOP=GNOME' "${config}" \
     || fail "/etc/aweos/config does not declare DESKTOP=GNOME; not a GNOME rootfs"
 grep -qx 'DISPLAY_MANAGER=gdm3' "${config}" \
@@ -29,10 +30,17 @@ case "${session_name}" in
     *[!A-Za-z0-9._-]*) fail "SESSION value is not a plain session name: ${session_name}" ;;
 esac
 
+# A binary counts only as a non-empty executable REGULAR file: bare
+# [ -x ] is true for directories (search permission), so a directory
+# staged at usr/sbin/gdm3 — or a FIFO, or a zero-byte chmod +x file —
+# would otherwise validate a GNOME image that cannot start a session.
+# Symlinks are followed, so a symlinked real binary still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+
 # Display manager and session binaries must be present and executable.
 for binary in usr/sbin/gdm3 usr/bin/gnome-session; do
-    [ -x "${ROOTFS_DIR}/${binary}" ] \
-        || fail "/${binary} is missing or not executable in the GNOME rootfs"
+    executable_file "${ROOTFS_DIR}/${binary}" \
+        || fail "/${binary} is missing or not an executable regular file in the GNOME rootfs"
 done
 
 # The declared session must have a .desktop entry (Wayland or X11) whose
@@ -40,7 +48,9 @@ done
 # screen at boot, so fail here instead.
 session_file=""
 for dir in usr/share/wayland-sessions usr/share/xsessions; do
-    if [ -s "${ROOTFS_DIR}/${dir}/${session_name}.desktop" ]; then
+    # A directory named *.desktop must not shadow a real entry in
+    # the other session dir (bare [ -s ] is true for directories).
+    if [ -f "${ROOTFS_DIR}/${dir}/${session_name}.desktop" ] && [ -s "${ROOTFS_DIR}/${dir}/${session_name}.desktop" ]; then
         session_file="${ROOTFS_DIR}/${dir}/${session_name}.desktop"
         break
     fi
@@ -56,8 +66,8 @@ case "${exec_prog}" in
     /*) ;;
     *) fail "session Exec is not an absolute path: ${exec_prog}" ;;
 esac
-[ -x "${ROOTFS_DIR}${exec_prog}" ] \
-    || fail "session Exec target ${exec_prog} is missing or not executable in the rootfs"
+executable_file "${ROOTFS_DIR}${exec_prog}" \
+    || fail "session Exec target ${exec_prog} is missing or not an executable regular file in the rootfs"
 
 # gdm3 must be enabled for boot, not merely installed: the builder runs
 # `systemctl enable gdm3`, which leaves this wants symlink.

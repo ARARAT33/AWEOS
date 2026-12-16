@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+/// Real system-backend status (`awe-system-status --json`) shared by
+/// the desktop and system apps; fail-closed, no mock data. See module docs.
+pub mod system_status;
+
 pub mod theme {
     pub const ACCENT_COLOR: &str = "#3b82f6";
     pub const BG_COLOR: &str = "#0f172a";

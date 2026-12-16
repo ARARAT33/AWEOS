@@ -11,35 +11,42 @@ ISO_OUTPUT="${BUILD_DIR}/AWEOS-x86_64.iso"
 LIMINE_ASSET_DIR="${AWEOS_LIMINE_ASSET_DIR:-Bootloader/x86_64}"
 LIMINE_CONFIG="${AWEOS_LIMINE_CONFIG:-Bootloader/x86_64/limine.conf}"
 LIMINE_TOOL="${LIMINE_TOOL:-${LIMINE_ASSET_DIR}/limine}"
-if [ ! -x "${LIMINE_TOOL}" ]; then
+
+# Presence predicates: bare [ -x ] is true for directories and bare
+# [ -s ] is true for directories too, so a directory/zero-byte file
+# staged where a binary/file belongs must not count. Symlinks are
+# followed, so a symlinked real binary/file still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
+if ! executable_file "${LIMINE_TOOL}"; then
     LIMINE_TOOL="$(command -v limine || true)"
 fi
 
 echo "Assembling AWEOS x86_64 hybrid ISO..."
 
-test -x "${LIMINE_TOOL}" || {
+executable_file "${LIMINE_TOOL}" || {
     echo "ERROR: limine host utility is required to create a bootable hybrid ISO" >&2
     exit 1
 }
-test -s "${LIMINE_CONFIG}" || {
+regular_file "${LIMINE_CONFIG}" || {
     echo "ERROR: Limine configuration is missing or empty: ${LIMINE_CONFIG}" >&2
     exit 1
 }
 for asset in limine-bios.sys limine-bios-cd.bin limine-uefi-cd.bin BOOTX64.EFI; do
-    test -s "${LIMINE_ASSET_DIR}/${asset}" || {
+    regular_file "${LIMINE_ASSET_DIR}/${asset}" || {
         echo "ERROR: required Limine asset missing or empty: ${LIMINE_ASSET_DIR}/${asset}" >&2
         exit 1
     }
 done
-test -s "${BUILD_DIR}/linux-x86_64/arch/x86/boot/bzImage" || {
+regular_file "${BUILD_DIR}/linux-x86_64/arch/x86/boot/bzImage" || {
     echo "ERROR: bzImage missing" >&2
     exit 1
 }
-test -s "${BUILD_DIR}/aweos-initramfs.cpio.gz" || {
+regular_file "${BUILD_DIR}/aweos-initramfs.cpio.gz" || {
     echo "ERROR: initramfs missing" >&2
     exit 1
 }
-test -s "${BUILD_DIR}/rootfs.img" || {
+regular_file "${BUILD_DIR}/rootfs.img" || {
     echo "ERROR: rootfs.img missing" >&2
     exit 1
 }
@@ -68,7 +75,7 @@ for boot_file in \
     "${ISO_DIR}/limine-uefi-cd.bin" \
     "${ISO_DIR}/EFI/BOOT/BOOTX64.EFI" \
     "${ISO_DIR}/limine.conf"; do
-    test -s "${boot_file}" || {
+    regular_file "${boot_file}" || {
         echo "ERROR: required Limine boot file missing or empty: ${boot_file}" >&2
         exit 1
     }
@@ -92,7 +99,7 @@ done
 )
 
 "${LIMINE_TOOL}" bios-install "${ISO_OUTPUT_TMP}"
-test -s "${ISO_OUTPUT_TMP}"
+regular_file "${ISO_OUTPUT_TMP}"
 mv -f -- "${ISO_OUTPUT_TMP}" "${ISO_OUTPUT}"
 VERIFY_SHA256="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/awe-verify-sha256.sh"
 sh "${VERIFY_SHA256}" --write "${ISO_OUTPUT}"

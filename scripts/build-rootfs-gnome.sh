@@ -16,6 +16,12 @@ UBUNTU_MIRROR="${AWEOS_UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}"
 case "${BUILD_DIR}" in
     ''|/|.|..) echo "ERROR: refusing unsafe BUILD_DIR '${BUILD_DIR}'" >&2; exit 1 ;;
 esac
+# Presence predicates: bare [ -x ] is true for directories and bare
+# [ -s ] is true for directories too, so a directory/zero-byte file
+# staged where a binary/file belongs must not count. Symlinks are
+# followed, so a symlinked real binary/file still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
 case "${IMG_SIZE_MB}" in
     ''|*[!0-9]*|0) echo "ERROR: rootfs image size must be a positive integer (MiB), got '${IMG_SIZE_MB}'" >&2; exit 1 ;;
 esac
@@ -29,12 +35,12 @@ for tool in debootstrap chroot mke2fs; do
     command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: $tool is required to build the GNOME rootfs" >&2; exit 1; }
 done
 for binary in aweui aweui-installer aweui-settings aweui-control-center aweui-file-manager aweui-terminal aweui-system-monitor aweui-diagnostics aweui-text-editor aweui-calculator aweui-firstboot-setup aweui-user-app-template; do
-    test -x "${BUILD_DIR}/${binary}" || { echo "ERROR: required userland binary missing: ${BUILD_DIR}/${binary}" >&2; exit 1; }
+    executable_file "${BUILD_DIR}/${binary}" || { echo "ERROR: required userland binary missing or not an executable regular file: ${BUILD_DIR}/${binary}" >&2; exit 1; }
 done
 for helper in aweos-info.sh aweos-diagnostics.sh awepkg.sh awe-device-identity.sh awe-device-approval.sh awe-firstboot-identity.sh awe-awenet-status.sh awe-packages-status.sh awe-system-status.sh awe-verify-sha256.sh; do
-    test -f "${SCRIPT_DIR}/${helper}" || { echo "ERROR: missing helper ${SCRIPT_DIR}/${helper}" >&2; exit 1; }
+    regular_file "${SCRIPT_DIR}/${helper}" || { echo "ERROR: missing or empty helper ${SCRIPT_DIR}/${helper}" >&2; exit 1; }
 done
-test -s "${REPO_ROOT}/33id.json" || { echo "ERROR: missing 33id.json manifest" >&2; exit 1; }
+regular_file "${REPO_ROOT}/33id.json" || { echo "ERROR: missing or empty 33id.json manifest" >&2; exit 1; }
 
 # Install the unmount trap BEFORE the first mount. Previously the trap
 # was set after mounting, so a failed mount left host /dev bind-mounted
@@ -187,13 +193,13 @@ aweui-user-app-template
 
 for binary in ${RUST_BINS}; do
     source="${BUILD_DIR}/${binary}"
-    test -x "${source}"
+    executable_file "${source}" || { echo "ERROR: required userland binary missing or not an executable regular file: ${source}" >&2; exit 1; }
     install -D -m 0755 "${source}" "${ROOTFS_DIR}/usr/bin/${binary}"
 done
 
 for helper in aweos-info.sh aweos-diagnostics.sh awepkg.sh awe-device-identity.sh awe-device-approval.sh awe-firstboot-identity.sh awe-awenet-status.sh awe-packages-status.sh awe-system-status.sh awe-verify-sha256.sh; do
     source="${SCRIPT_DIR}/${helper}"
-    test -f "${source}"
+    regular_file "${source}" || { echo "ERROR: missing or empty helper ${source}" >&2; exit 1; }
     install -D -m 0755 "${source}" "${ROOTFS_DIR}/usr/bin/${helper%.sh}"
 done
 
@@ -201,7 +207,7 @@ ln -sf /usr/bin/aweos-info "${ROOTFS_DIR}/usr/bin/aweos"
 ln -sf /usr/bin/aweos-info "${ROOTFS_DIR}/usr/bin/aweos-status"
 # 33ID project manifest (documentation only; local device identity
 # via awe-device-identity is local-unapproved, not an auth client).
-test -s "${REPO_ROOT}/33id.json" || { echo "ERROR: missing 33id.json manifest" >&2; exit 1; }
+regular_file "${REPO_ROOT}/33id.json" || { echo "ERROR: missing or empty 33id.json manifest" >&2; exit 1; }
 install -D -m 0644 "${REPO_ROOT}/33id.json" "${ROOTFS_DIR}/etc/33id/33id.json"
 # First-boot identity state directory: shipped EMPTY with 0700 so the
 # per-device key is generated on the device at first boot by
@@ -277,7 +283,7 @@ ROOTFS_IMG_TMP="$(mktemp "${BUILD_DIR}/.rootfs.img.XXXXXX")"
 trap 'rm -f -- "$ROOTFS_IMG_TMP"' EXIT
 dd if=/dev/zero of="${ROOTFS_IMG_TMP}" bs=1M count="${IMG_SIZE_MB}" status=none
 mke2fs -t ext4 -F -d "${ROOTFS_DIR}" "${ROOTFS_IMG_TMP}" >/dev/null
-test -s "${ROOTFS_IMG_TMP}"
+regular_file "${ROOTFS_IMG_TMP}"
 mv -f -- "${ROOTFS_IMG_TMP}" "${ROOTFS_IMG}"
 trap - EXIT
 echo "AWEOS GNOME rootfs built successfully."

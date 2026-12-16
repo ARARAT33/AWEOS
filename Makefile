@@ -33,7 +33,7 @@ rust-build:
 	@cargo build --workspace --release
 	@set -euo pipefail; \
 	for binary in $(RUST_BINS); do \
-		test -x "target/release/$$binary" || { echo "ERROR: missing Rust binary target/release/$$binary" >&2; exit 1; }; \
+		{ test -f "target/release/$$binary" && test -s "target/release/$$binary" && test -x "target/release/$$binary"; } || { echo "ERROR: missing Rust binary target/release/$$binary" >&2; exit 1; }; \
 		cp "target/release/$$binary" "$(BUILD_DIR)/$$binary"; \
 	done
 
@@ -43,7 +43,7 @@ kernel: verify-linux
 	@mkdir -p "$(KERNEL_BUILD_DIR)"
 	@./scripts/config-kernel.sh "$(KERNEL_SRC)" "$(KERNEL_BUILD_DIR)"
 	@$(MAKE) -C "$(KERNEL_SRC)" O="$(KERNEL_BUILD_DIR)" -j"$$(nproc)" bzImage
-	@test -s "$(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage"
+	@test -f "$(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage" && test -s "$(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage"
 
 rootfs: rust-build
 	@AWEOS_DESKTOP=${AWEOS_DESKTOP:-ayui} ./scripts/build-rootfs.sh "$(BUILD_DIR)"
@@ -120,6 +120,7 @@ test-shell:
 	@bash ./scripts/test-verify-linux-readonly.sh
 	@bash ./scripts/test-makefile-atomic-guards.sh
 	@bash ./scripts/test-gnome-session-validator.sh
+	@bash ./scripts/test-presence-predicates.sh
 
 test-qemu: iso
 	# The runner is tracked without the executable bit; invoke it through Bash.
@@ -134,7 +135,7 @@ verify-artifacts:
 		$(BUILD_DIR)/aweui-calculator $(BUILD_DIR)/aweui-firstboot-setup $(BUILD_DIR)/aweui-user-app-template \
 		$(KERNEL_BUILD_DIR)/arch/x86/boot/bzImage $(INITRAMFS) $(ROOTFS_IMG) \
 		$(ISO_PATH) $(BUILD_DIR)/AWEOS-x86_64-disk.img; do \
-		test -s "$$artifact" || { echo "ERROR: missing or empty artifact $$artifact" >&2; exit 1; }; \
+		{ test -f "$$artifact" && test -s "$$artifact"; } || { echo "ERROR: missing or empty artifact $$artifact" >&2; exit 1; }; \
 	done
 
 # Guarded: scripts/clean-build-dir.sh refuses empty/root/home/repository/

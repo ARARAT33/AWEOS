@@ -89,4 +89,45 @@ AWEOS_NOW_EPOCH=not-a-number sh scripts/awe-device-approval.sh verify \
     --state-dir "$state" 2>/dev/null \
     && fail "malformed AWEOS_NOW_EPOCH must fail closed"
 
+# A swapped private key (another identity's key beside this record)
+# must fail before anything is signed: record must bind to the key.
+state3="$tmp/state3"
+sh scripts/awe-device-identity.sh init --state-dir "$state3" >/dev/null \
+    || fail "identity init (state3)"
+cp "$state3/device.key.pem" "$tmp/state3-key.bak"
+cp "$state/device.key.pem" "$state3/device.key.pem"
+chmod 600 "$state3/device.key.pem"
+sh scripts/awe-device-approval.sh request --state-dir "$state3" 2>/dev/null \
+    && fail "request with a key that does not match the record must fail"
+[ ! -e "$state3/approval-request.json" ] \
+    || fail "refused request must not create a request file"
+cp "$tmp/state3-key.bak" "$state3/device.key.pem"
+chmod 600 "$state3/device.key.pem"
+
+# A forged approval claim in the identity record fails closed.
+cp "$state3/device-identity.json" "$tmp/state3-record.bak"
+sed -i 's/"approval": "not-approved"/"approval": "approved"/' \
+    "$state3/device-identity.json"
+sh scripts/awe-device-approval.sh request --state-dir "$state3" 2>/dev/null \
+    && fail "request with forged approval field must fail"
+cp "$tmp/state3-record.bak" "$state3/device-identity.json"
+
+# Symlinked record/grant are never trusted.
+mv "$state3/device-identity.json" "$tmp/state3-record.json"
+ln -s "$tmp/state3-record.json" "$state3/device-identity.json"
+sh scripts/awe-device-approval.sh request --state-dir "$state3" 2>/dev/null \
+    && fail "request with symlinked identity record must fail"
+rm "$state3/device-identity.json"
+cp "$tmp/state3-record.json" "$state3/device-identity.json"
+sh scripts/awe-device-approval.sh request --state-dir "$state3" >/dev/null \
+    || fail "request after restoring a real record"
+sh scripts/awe-device-approval.sh grant --state-dir "$state3" >/dev/null \
+    || fail "grant (state3)"
+mv "$state3/approval-grant.json" "$tmp/state3-grant.json"
+ln -s "$tmp/state3-grant.json" "$state3/approval-grant.json"
+sh scripts/awe-device-approval.sh verify --state-dir "$state3" 2>/dev/null \
+    && fail "verify with symlinked grant must fail"
+sh scripts/awe-device-approval.sh show --state-dir "$state3" 2>/dev/null \
+    && fail "show with symlinked grant must fail"
+
 echo "PASS: local device approval request/grant/verify is signed, expiring, fail-closed (local-only)."

@@ -52,15 +52,15 @@ verify_signature() {
         echo "Error: openssl is not available; cannot verify package signatures. Refusing to install." >&2
         return 1
     fi
-    if [ ! -s "$pkg_dir/payload.tar.gz" ]; then
+    if [ ! -f "$pkg_dir/payload.tar.gz" ] || [ ! -s "$pkg_dir/payload.tar.gz" ]; then
         echo "Error: package is missing payload.tar.gz" >&2
         return 1
     fi
-    if [ ! -s "$pkg_dir/manifest.sig" ]; then
+    if [ ! -f "$pkg_dir/manifest.sig" ] || [ ! -s "$pkg_dir/manifest.sig" ]; then
         echo "Error: package is missing manifest.sig (refusing unsigned package)" >&2
         return 1
     fi
-    if [ ! -s "$TRUST_ANCHOR" ]; then
+    if [ ! -f "$TRUST_ANCHOR" ] || [ ! -s "$TRUST_ANCHOR" ]; then
         echo "Error: trust anchor $TRUST_ANCHOR is missing or empty; refusing to install." >&2
         return 1
     fi
@@ -182,11 +182,11 @@ sign_payload() {
         echo "Error: openssl is not available; cannot sign packages." >&2
         return 1
     fi
-    if [ ! -s "$payload" ]; then
+    if [ ! -f "$payload" ] || [ ! -s "$payload" ]; then
         echo "Error: payload not found or empty: $payload" >&2
         return 1
     fi
-    if [ ! -s "$key" ]; then
+    if [ ! -f "$key" ] || [ ! -s "$key" ]; then
         echo "Error: signing key not found or empty: $key" >&2
         return 1
     fi
@@ -223,7 +223,7 @@ case "$CMD" in
         echo "========================================"
         FOUND=0
         for meta in "$DB_DIR"/*.meta; do
-            if [ -f "$meta" ]; then
+            if [ -f "$meta" ] && [ -s "$meta" ]; then
                 PKG_NAME=$(grep "^PKG_NAME=" "$meta" | cut -d'=' -f2)
                 PKG_VER=$(grep "^PKG_VER=" "$meta" | cut -d'=' -f2)
                 PKG_DESC=$(grep "^PKG_DESC=" "$meta" | cut -d'=' -f2)
@@ -244,7 +244,7 @@ case "$CMD" in
         fi
         safe_name "$ARG" || exit 1
         META_FILE="$DB_DIR/${ARG}.meta"
-        if [ -f "$META_FILE" ]; then
+        if [ -f "$META_FILE" ] && [ -s "$META_FILE" ]; then
             cat "$META_FILE"
         else
             echo "Error: Package '$ARG' is not installed."
@@ -257,8 +257,8 @@ case "$CMD" in
             echo "Usage: awepkg install <package_file.awe>" >&2
             exit 2
         fi
-        if [ ! -f "$ARG" ]; then
-            echo "Error: package file not found: $ARG" >&2
+        if [ ! -f "$ARG" ] || [ ! -s "$ARG" ]; then
+            echo "Error: package file not found or empty: $ARG" >&2
             exit 1
         fi
 
@@ -279,7 +279,7 @@ case "$CMD" in
             die "Failed to unpack package $ARG" "$TMP_DIR"
         fi
 
-        if [ ! -f "$TMP_DIR/manifest.meta" ]; then
+        if [ ! -f "$TMP_DIR/manifest.meta" ] || [ ! -s "$TMP_DIR/manifest.meta" ]; then
             die "Invalid .awe package: missing manifest.meta" "$TMP_DIR"
         fi
 
@@ -352,13 +352,17 @@ case "$CMD" in
         META_FILE="$DB_DIR/${ARG}.meta"
         FILES_LIST="$DB_DIR/${ARG}.files"
 
-        if [ ! -f "$META_FILE" ]; then
+        if [ ! -f "$META_FILE" ] || [ ! -s "$META_FILE" ]; then
             echo "Error: Package '$ARG' is not installed."
             exit 1
         fi
 
         echo "Removing package '$ARG'..."
 
+        if [ ! -f "$FILES_LIST" ] || [ ! -s "$FILES_LIST" ]; then
+            echo "Error: package '$ARG' file list is missing or empty; refusing to claim removal while payload files may remain (metadata kept)." >&2
+            exit 1
+        fi
         remove_failed=0
         if [ -f "$FILES_LIST" ]; then
             while read -r file; do

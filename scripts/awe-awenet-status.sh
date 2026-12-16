@@ -62,7 +62,11 @@ emit() {
 }
 
 CONFIG="$(prefix /etc/aweos/awenet.conf)"
-if [ -f "$CONFIG" ]; then
+if [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; then
+    # A present-but-unreadable-as-file config (directory, FIFO, empty)
+    # is a misconfiguration, not silently "disabled".
+    { [ -f "$CONFIG" ] && [ -s "$CONFIG" ]; } \
+        || emit ERROR "AWENET config ${CONFIG} exists but is not a non-empty regular file" 2
     while IFS='=' read -r key value || [ -n "$key" ]; do
         case "$key" in
             ''|'#'*) continue ;;
@@ -78,25 +82,35 @@ case "$enabled" in
     *) bad_enabled="$enabled"; enabled=false
        emit ERROR "AWENET_ENABLED must be true or false, got '${bad_enabled}'" 2 ;;
 esac
+# Same plain-name contract aweos-diagnostics enforces for this config:
+# '.' and '..' contain no slash yet resolve to directories, and any
+# other punctuation has no business in a binary name.
 case "$client" in
-    ''|*/*|*' '*)
+    ''|.|..|*[!A-Za-z0-9._+-]*)
         emit ERROR "AWENET_CLIENT must be a plain binary name or 'none', got '${client}'" 2 ;;
 esac
+
+# A client is installed only if it is a non-empty executable REGULAR
+# file. Bare [ -x ] is true for directories (search permission), so a
+# directory named /usr/bin/awenetd — or a FIFO, or a zero-byte chmod +x
+# file (which executes nothing) — would otherwise report
+# CONNECTED-UNVERIFIED/clientInstalled:true with no client present.
+client_installed_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
 
 client_path=""
 if [ "$client" != "none" ]; then
     client_path="$(prefix "/usr/bin/${client}")"
-    [ -x "$client_path" ] && client_installed=true
+    client_installed_file "$client_path" && client_installed=true
 fi
 
 if [ "$enabled" = "true" ]; then
-    if [ "$client" = "none" ] || [ ! -x "$client_path" ]; then
+    if [ "$client" = "none" ] || ! client_installed_file "$client_path"; then
         emit MISCONFIGURED "AWENET_ENABLED=true but no executable AWENET client at ${client_path:-<none configured>}; refusing to claim connectivity." 4
     fi
     emit CONNECTED-UNVERIFIED "AWENET client ${client_path} is installed and enabled, but this script does not perform a peer handshake; connectivity is NOT proven." 0
 fi
 
-if [ "$client" != "none" ] && [ -x "$client_path" ]; then
+if [ "$client" != "none" ] && client_installed_file "$client_path"; then
     emit NOT-CONNECTED "AWENET client ${client_path} is installed but AWENET_ENABLED=false in ${CONFIG}." 3
 else
     emit NOT-CONNECTED "no AWENET client is integrated in AWEOS yet (config: ${CONFIG}, enabled=${enabled}, client=${client}). Decentralized networking is not available; nothing is simulated." 3

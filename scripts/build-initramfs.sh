@@ -10,8 +10,14 @@ OUTPUT_CPIO="${BUILD_DIR}/aweos-initramfs.cpio.gz"
 case "${BUILD_DIR}" in
     ''|/|.|..) echo "ERROR: refusing unsafe BUILD_DIR '${BUILD_DIR}'" >&2; exit 1 ;;
 esac
+# Presence predicates: bare [ -x ] is true for directories and bare
+# [ -s ] is true for directories too, so a directory/zero-byte file
+# staged where a binary/file belongs must not count. Symlinks are
+# followed, so a symlinked real binary/file still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
 BUSYBOX_BIN="$(command -v busybox || true)"
-test -n "${BUSYBOX_BIN}" && test -x "${BUSYBOX_BIN}" || { echo "ERROR: busybox binary not found" >&2; exit 1; }
+test -n "${BUSYBOX_BIN}" && executable_file "${BUSYBOX_BIN}" || { echo "ERROR: busybox binary not found" >&2; exit 1; }
 for tool in cpio gzip ldd; do
     command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: $tool is required to build a verifiable initramfs" >&2; exit 1; }
 done
@@ -44,7 +50,7 @@ case "${ldd_output}" in
         fi
         while IFS= read -r lib; do
             [ -n "${lib}" ] || continue
-            test -f "${lib}" || { echo "ERROR: busybox runtime library missing: ${lib}" >&2; exit 1; }
+            regular_file "${lib}" || { echo "ERROR: busybox runtime library missing or empty: ${lib}" >&2; exit 1; }
             install -D -m 0644 "${lib}" "${INITRAMFS_DIR}${lib}"
         done <<< "${libs}"
         ;;
@@ -107,7 +113,7 @@ while [ "$ROOTFS_MOUNTED" -eq 0 ] && [ "$attempt" -lt 15 ]; do
         if [ -b "$dev" ]; then
             echo "Attempting to mount rootfs from $dev..."
             if mount -t ext4 -o rw "$dev" "$NEW_ROOT" 2>/dev/null; then
-                if [ -x "$NEW_ROOT/sbin/init" ]; then
+                if { { [ -f "$NEW_ROOT/sbin/init" ] && [ -s "$NEW_ROOT/sbin/init" ] && [ -x "$NEW_ROOT/sbin/init" ]; } || [ -L "$NEW_ROOT/sbin/init" ]; }; then
                     echo "Found valid AWEOS rootfs on $dev!"
                     ROOTFS_MOUNTED=1
                     break
@@ -124,12 +130,12 @@ while [ "$ROOTFS_MOUNTED" -eq 0 ] && [ "$attempt" -lt 15 ]; do
             if [ -b "$dev" ]; then
                 umount /mnt/boot 2>/dev/null || true
                 if mount -t iso9660 -o ro "$dev" /mnt/boot 2>/dev/null || mount -t vfat -o ro "$dev" /mnt/boot 2>/dev/null || mount -t ext4 -o ro "$dev" /mnt/boot 2>/dev/null; then
-                    if [ -f "/mnt/boot/rootfs.img" ] || [ -f "/mnt/boot/boot/rootfs.img" ]; then
+                    if { [ -f "/mnt/boot/rootfs.img" ] && [ -s "/mnt/boot/rootfs.img" ]; } || { [ -f "/mnt/boot/boot/rootfs.img" ] && [ -s "/mnt/boot/boot/rootfs.img" ]; }; then
                         IMG="/mnt/boot/rootfs.img"
-                        [ -f "$IMG" ] || IMG="/mnt/boot/boot/rootfs.img"
+                        { [ -f "$IMG" ] && [ -s "$IMG" ]; } || IMG="/mnt/boot/boot/rootfs.img"
                         echo "Found rootfs image at $IMG! Mounting read-only loopback..."
                         if mount -t ext4 -o loop,ro "$IMG" "$NEW_ROOT" 2>/dev/null; then
-                            if [ -x "$NEW_ROOT/sbin/init" ]; then
+                            if { { [ -f "$NEW_ROOT/sbin/init" ] && [ -s "$NEW_ROOT/sbin/init" ] && [ -x "$NEW_ROOT/sbin/init" ]; } || [ -L "$NEW_ROOT/sbin/init" ]; }; then
                                 echo "Successfully mounted loopback rootfs from boot media!"
                                 ROOTFS_MOUNTED=1
                                 ROOTFS_LIVE=1
@@ -150,7 +156,7 @@ while [ "$ROOTFS_MOUNTED" -eq 0 ] && [ "$attempt" -lt 15 ]; do
     fi
 done
 
-if [ "$ROOTFS_MOUNTED" -eq 1 ] && [ -x "$NEW_ROOT/sbin/init" ]; then
+if [ "$ROOTFS_MOUNTED" -eq 1 ] && { { [ -f "$NEW_ROOT/sbin/init" ] && [ -s "$NEW_ROOT/sbin/init" ] && [ -x "$NEW_ROOT/sbin/init" ]; } || [ -L "$NEW_ROOT/sbin/init" ]; }; then
     echo "Transitioning to AWEOS persistent root filesystem via switch_root..."
     mount --move /dev "$NEW_ROOT/dev" 2>/dev/null || true
     mount --move /proc "$NEW_ROOT/proc" 2>/dev/null || true
@@ -174,8 +180,8 @@ exec cttyhack /bin/sh
 INITEOF
 
 chmod 0755 "${INITRAMFS_DIR}/init"
-test -x "${INITRAMFS_DIR}/bin/busybox" || { echo "ERROR: staged busybox is not executable" >&2; exit 1; }
-test -x "${INITRAMFS_DIR}/init" || { echo "ERROR: staged /init is not executable" >&2; exit 1; }
+executable_file "${INITRAMFS_DIR}/bin/busybox" || { echo "ERROR: staged busybox is not an executable regular file" >&2; exit 1; }
+executable_file "${INITRAMFS_DIR}/init" || { echo "ERROR: staged /init is not an executable regular file" >&2; exit 1; }
 
 # Pack to a temporary file and publish atomically: a failed pack must
 # not truncate a previously good initramfs into an empty artifact.
@@ -186,7 +192,7 @@ trap 'rm -f -- "$OUTPUT_TMP"' EXIT
     cd "${INITRAMFS_DIR}"
     find . -print0 | cpio --null -o --format=newc | gzip -9
 ) > "${OUTPUT_TMP}"
-test -s "${OUTPUT_TMP}" || { echo "ERROR: packed initramfs is empty" >&2; exit 1; }
+regular_file "${OUTPUT_TMP}" || { echo "ERROR: packed initramfs is empty" >&2; exit 1; }
 mv -f -- "${OUTPUT_TMP}" "${OUTPUT_CPIO}"
 trap - EXIT
 

@@ -115,6 +115,21 @@ printf '# AWENET is not integrated in AWEOS yet: no client ships in this image.\
 out="$(sh "${DIAG}" --root "${AWFIX}" || true)"
 grep -q '^NOT-IMPLEMENTED .*awenet' <<<"${out}" \
     || fail "shipped default awenet.conf must stay NOT-IMPLEMENTED"
+# A directory at the client path is not an installed client (bare
+# [ -x ] is true for directories): enabled + directory must FAIL as
+# not installed, and a directory /usr/bin/openssl must not PASS.
+mkdir -p "${AWFIX}/usr/bin/awenetd" "${AWFIX}/usr/bin/openssl"
+printf 'AWENET_ENABLED=true\nAWENET_CLIENT=awenetd\n' \
+    > "${AWFIX}/etc/aweos/awenet.conf"
+if out="$(sh "${DIAG}" --root "${AWFIX}")"; then
+    fail "directory AWENET client must exit nonzero"
+fi
+grep -q '^FAIL .*awenet.*not installed' <<<"${out}" \
+    || fail "directory AWENET client must FAIL as not installed: ${out}"
+if grep -q '^PASS .*openssl' <<<"${out}"; then
+    fail "directory /usr/bin/openssl must not PASS as present"
+fi
+rmdir "${AWFIX}/usr/bin/awenetd" "${AWFIX}/usr/bin/openssl"
 
 # 8. --json stays parseable when the root path contains characters
 #    that must be escaped (tab, quote, backslash) or sanitized

@@ -5,11 +5,18 @@ KERNEL_SRC="${1:-linux}"
 KERNEL_BUILD_DIR="${2:-build/linux-x86_64}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
-test -f "${KERNEL_SRC}/Makefile" || { echo "ERROR: kernel source Makefile not found: ${KERNEL_SRC}/Makefile" >&2; exit 1; }
-test -x "${KERNEL_SRC}/scripts/config" || { echo "ERROR: kernel config tool not executable: ${KERNEL_SRC}/scripts/config" >&2; exit 1; }
+# Presence predicates: bare [ -x ] is true for directories and bare
+# [ -s ] is true for directories too, so a directory/zero-byte file
+# staged where a binary/file belongs must not count. Symlinks are
+# followed, so a symlinked real binary/file still counts.
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
+regular_file() { [ -f "$1" ] && [ -s "$1" ]; }
+
+regular_file "${KERNEL_SRC}/Makefile" || { echo "ERROR: kernel source Makefile not found: ${KERNEL_SRC}/Makefile" >&2; exit 1; }
+executable_file "${KERNEL_SRC}/scripts/config" || { echo "ERROR: kernel config tool not executable: ${KERNEL_SRC}/scripts/config" >&2; exit 1; }
 mkdir -p "${KERNEL_BUILD_DIR}"
 
-if [ ! -f "${KERNEL_BUILD_DIR}/.config" ]; then
+if ! regular_file "${KERNEL_BUILD_DIR}/.config"; then
     echo "Generating the x86_64 base configuration in ${KERNEL_BUILD_DIR}..."
     make -C "${KERNEL_SRC}" O="${KERNEL_BUILD_DIR}" x86_64_defconfig
 else

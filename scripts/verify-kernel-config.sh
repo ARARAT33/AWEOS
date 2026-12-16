@@ -6,7 +6,7 @@ shift || true
 # (config-kernel.sh passes the full boot-critical set). No kernel
 # modules are installed into the rootfs, so =m means unavailable.
 fail() { echo "ERROR: $*" >&2; exit 1; }
-[ -f "$CONFIG_FILE" ] || fail "kernel configuration file is missing: $CONFIG_FILE"
+{ [ -f "$CONFIG_FILE" ] && [ -s "$CONFIG_FILE" ]; } || fail "kernel configuration file is missing or empty: $CONFIG_FILE"
 for symbol in "$@"; do
     case "${symbol}" in
         ''|*[!A-Z0-9_]*) fail "invalid kernel config symbol name: '${symbol}'" ;;

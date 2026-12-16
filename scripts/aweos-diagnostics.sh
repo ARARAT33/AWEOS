@@ -62,6 +62,12 @@ report() { # status label detail
     esac
 }
 nonempty() { [ -f "$1" ] && [ -s "$1" ]; }
+# A binary is present only as a non-empty executable REGULAR file:
+# bare [ -x ] is true for directories and a zero-byte chmod +x file
+# executes nothing, so e.g. a directory/empty /usr/bin/awenetd or
+# /usr/bin/openssl would otherwise PASS with no binary installed
+# (same contract as awe-awenet-status).
+executable_file() { [ -f "$1" ] && [ -s "$1" ] && [ -x "$1" ]; }
 
 if [ "$JSON" -eq 0 ]; then
     echo "AWEOS System Diagnostics (root: ${ROOT})"
@@ -142,7 +148,8 @@ packages_status=""
 for cand in "$(dirname "$0")/awe-packages-status.sh" \
             "$(dirname "$0")/awe-packages-status" \
             "$(prefix /usr/bin/awe-packages-status)"; do
-    if [ -f "$cand" ]; then packages_status="$cand"; break; fi
+    # An empty helper run via sh exits 0 and would fake a PASS.
+    if nonempty "$cand"; then packages_status="$cand"; break; fi
 done
 if [ -n "$packages_status" ]; then
     pkg_out="$(sh "$packages_status" --root "$ROOT" 2>&1)"; pkg_rc=$?
@@ -166,7 +173,7 @@ manifest=""
 for cand in "$(prefix /etc/33id/33id.json)" "${ROOT}/33id.json"; do
     if nonempty "$cand"; then manifest="$cand"; break; fi
 done
-if [ -x "$(prefix /usr/bin/33id)" ] || [ -x "$(prefix /usr/bin/aweos-33id)" ]; then
+if executable_file "$(prefix /usr/bin/33id)" || executable_file "$(prefix /usr/bin/aweos-33id)"; then
     report WARN 33id-auth "identity client binary present but not verified by this script"
 elif [ -n "$manifest" ]; then
     report NOT-IMPLEMENTED 33id-auth "manifest present (${manifest}); 33ID authentication/device approval not implemented"
@@ -179,8 +186,13 @@ fi
 # presence is reported as a fact, never as authentication or approval.
 device_record="$(prefix /var/lib/33id/device/device-identity.json)"
 device_key="$(prefix /var/lib/33id/device/device.key.pem)"
-if [ -f "$device_record" ]; then
-    if [ -f "$device_key" ]; then
+if [ -L "$device_record" ] || [ -L "$device_key" ]; then
+    # A symlinked record/key points outside the state directory;
+    # nonempty() follows links, so without this a planted symlink
+    # reported PASS for an identity that is not really installed.
+    report FAIL device-identity "identity record/key is a symlink; refusing to trust it (${device_record}, ${device_key})"
+elif nonempty "$device_record"; then
+    if nonempty "$device_key"; then
         key_mode="$(stat -c '%a' "$device_key" 2>/dev/null || echo "")"
         if [ -n "$key_mode" ] && [ "$key_mode" != "600" ]; then
             report FAIL device-identity "private key permissions are ${key_mode}, expected 600 (${device_key})"
@@ -190,12 +202,15 @@ if [ -f "$device_record" ]; then
     else
         report FAIL device-identity "identity record present but private key missing (${device_key})"
     fi
+elif [ -e "$device_record" ] || [ -L "$device_record" ] || [ -e "$device_key" ] || [ -L "$device_key" ]; then
+    # Present but empty/non-regular is corrupt state, not "absent".
+    report FAIL device-identity "identity record/key present but empty or not a regular file (${device_record}, ${device_key})"
 else
     report WARN device-identity "absent (no local device identity; run awe-device-identity init to create a local-unapproved one)"
 fi
 
 # --- openssl (device identity generation dependency) -----------------------
-if [ -x "$(prefix /usr/bin/openssl)" ]; then
+if executable_file "$(prefix /usr/bin/openssl)"; then
     report PASS openssl "/usr/bin/openssl present (device identity generation possible; still local-unapproved)"
 elif [ "$ROOT" = "/" ] && command -v openssl >/dev/null 2>&1; then
     report PASS openssl "openssl present on PATH (device identity generation possible; still local-unapproved)"
@@ -209,7 +224,11 @@ fi
 # (disabled, no client) is honestly NOT-IMPLEMENTED.
 awenet_conf="$(prefix /etc/aweos/awenet.conf)"
 awenet_enabled="false"; awenet_client="none"; awenet_bad=""
-if [ -f "$awenet_conf" ]; then
+# Present-but-empty/directory config must not read as "disabled":
+# parse only a non-empty regular file, flag anything else present.
+if { [ -e "$awenet_conf" ] || [ -L "$awenet_conf" ]; } && ! nonempty "$awenet_conf"; then
+    awenet_bad="awenet.conf exists but is not a non-empty regular file"
+elif nonempty "$awenet_conf"; then
     awenet_enabled="$(sed -n 's/^AWENET_ENABLED=//p' "$awenet_conf" | head -n 1)"
     awenet_client="$(sed -n 's/^AWENET_CLIENT=//p' "$awenet_conf" | head -n 1)"
     [ -n "$awenet_enabled" ] || awenet_enabled="false"
@@ -236,12 +255,12 @@ fi
 if [ -n "$awenet_bad" ]; then
     report FAIL awenet "misconfigured /etc/aweos/awenet.conf: ${awenet_bad} (see awe-awenet-status)"
 elif [ "$awenet_enabled" = "true" ]; then
-    if [ "$awenet_client" != "none" ] && [ -x "$(prefix "/usr/bin/${awenet_client}")" ]; then
+    if [ "$awenet_client" != "none" ] && executable_file "$(prefix "/usr/bin/${awenet_client}")"; then
         report WARN awenet "client /usr/bin/${awenet_client} enabled but connectivity not verified (no peer handshake performed)"
     else
         report FAIL awenet "AWENET_ENABLED=true but client '${awenet_client}' is not installed/executable (misconfigured; see awe-awenet-status)"
     fi
-elif [ -x "$(prefix /usr/bin/awenet)" ] || [ -x "$(prefix /usr/bin/awenetd)" ]; then
+elif executable_file "$(prefix /usr/bin/awenet)" || executable_file "$(prefix /usr/bin/awenetd)"; then
     report WARN awenet "AWENET client binary present but disabled in /etc/aweos/awenet.conf; not connected"
 else
     report NOT-IMPLEMENTED awenet "no AWENET client installed; decentralized networking not integrated (awe-awenet-status reports NOT-CONNECTED)"

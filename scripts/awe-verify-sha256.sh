@@ -47,7 +47,7 @@ if [ "$mode" = "write" ]; then
 fi
 
 if [ -z "$expected" ]; then
-    [ -f "${file}.sha256" ] || { echo "ERROR: no expected digest given and no sidecar ${file}.sha256 (fail-closed)" >&2; exit 1; }
+    { [ -f "${file}.sha256" ] && [ -s "${file}.sha256" ]; } || { echo "ERROR: no expected digest given and no sidecar ${file}.sha256 (fail-closed)" >&2; exit 1; }
     expected="$(awk '{print $1; exit}' "${file}.sha256")"
 fi
 expected="$(printf '%s' "$expected" | tr 'A-F' 'a-f')"
