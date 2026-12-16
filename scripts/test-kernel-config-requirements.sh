@@ -36,6 +36,24 @@ if bash "$SCRIPT_DIR/verify-kernel-config.sh" "$TEMP_ROOT/not-found.config" >"$T
     echo "ERROR: kernel config verifier accepted a missing configuration file." >&2; exit 1
 fi
 grep -Fq 'kernel configuration file is missing' "$TEMP_ROOT/missing-file.out"
+# Caller-supplied boot-critical symbols are enforced too (=m fails).
+printf 'CONFIG_OVERLAY_FS=m\n' >> "$GOOD_CONFIG"
+if bash "$SCRIPT_DIR/verify-kernel-config.sh" "$GOOD_CONFIG" OVERLAY_FS >"$TEMP_ROOT/overlay.out" 2>&1; then
+    echo "ERROR: kernel config verifier accepted module-only OVERLAY_FS." >&2; exit 1
+fi
+grep -Fq 'CONFIG_OVERLAY_FS must be built into the kernel (=y)' "$TEMP_ROOT/overlay.out"
+# Duplicate/ambiguous symbol lines fail closed.
+printf 'CONFIG_BLK_DEV_SR=m\n' >> "$GOOD_CONFIG"
+if bash "$SCRIPT_DIR/verify-kernel-config.sh" "$GOOD_CONFIG" >"$TEMP_ROOT/dup.out" 2>&1; then
+    echo "ERROR: kernel config verifier accepted duplicate CONFIG_BLK_DEV_SR lines." >&2; exit 1
+fi
+grep -Fq 'ambiguous configuration' "$TEMP_ROOT/dup.out"
+# Invalid symbol names are rejected, not interpolated into grep patterns.
+if bash "$SCRIPT_DIR/verify-kernel-config.sh" "$GOOD_CONFIG" 'SR.*' >"$TEMP_ROOT/invalid.out" 2>&1; then
+    echo "ERROR: kernel config verifier accepted an invalid symbol name." >&2; exit 1
+fi
+grep -Fq 'invalid kernel config symbol name' "$TEMP_ROOT/invalid.out"
+grep -Fq 'CONFIG_TOOL=(' "$SCRIPT_DIR/config-kernel.sh"
 grep -Fq -- '--enable CONFIG_BLK_DEV_SR' "$SCRIPT_DIR/config-kernel.sh"
 grep -Fq 'verify-kernel-config.sh' "$SCRIPT_DIR/config-kernel.sh"
 echo "PASS: required boot storage drivers must be built in; missing and module-only SCSI CD-ROM support fail closed."

@@ -21,7 +21,7 @@ target_recipe="$(
     ' "$MAKEFILE"
 )"
 
-if ! grep -Eq '^[[:space:]]*@?[[:space:]]*bash[[:space:]]+\./scripts/run-qemu-tests\.sh[[:space:]]+\$\(BUILD_DIR\)[[:space:]]*$' <<< "$target_recipe"; then
+if ! grep -Eq '^[[:space:]]*@?[[:space:]]*bash[[:space:]]+\./scripts/run-qemu-tests\.sh[[:space:]]+"?\$\(BUILD_DIR\)"?[[:space:]]*$' <<< "$target_recipe"; then
     echo "ERROR: test-qemu must invoke the non-executable QEMU runner through Bash." >&2
     printf '%s\n' "$target_recipe" >&2
     exit 1

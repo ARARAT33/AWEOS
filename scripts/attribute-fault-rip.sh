@@ -24,8 +24,8 @@ LABEL="${3:-boot}"
 
 [ -n "${TRACE}" ] || { echo "ERROR: usage: attribute-fault-rip.sh <debug-trace> <System.map> [label]" >&2; exit 1; }
 [ -n "${SYMBOL_MAP}" ] || { echo "ERROR: usage: attribute-fault-rip.sh <debug-trace> <System.map> [label]" >&2; exit 1; }
-[ -s "${TRACE}" ] || { echo "ERROR: debug trace ${TRACE} is missing or empty." >&2; exit 1; }
-[ -s "${SYMBOL_MAP}" ] || { echo "ERROR: System.map ${SYMBOL_MAP} is missing or empty." >&2; exit 1; }
+{ [ -f "${TRACE}" ] && [ -s "${TRACE}" ]; } || { echo "ERROR: debug trace ${TRACE} is missing or empty." >&2; exit 1; }
+{ [ -f "${SYMBOL_MAP}" ] && [ -s "${SYMBOL_MAP}" ]; } || { echo "ERROR: System.map ${SYMBOL_MAP} is missing or empty." >&2; exit 1; }
 
 terminal_rip="$(awk '
     /check_exception old:/ { pending = $0; next }

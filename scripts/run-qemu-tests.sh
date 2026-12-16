@@ -14,7 +14,7 @@ case "${TARGET_MODE}" in
     *) echo "ERROR: unsupported QEMU target mode: ${TARGET_MODE}" >&2; exit 1 ;;
 esac
 
-test -s "${ISO_PATH}" || { echo "ERROR: ISO not found at ${ISO_PATH}" >&2; exit 1; }
+{ [ -f "${ISO_PATH}" ] && [ -s "${ISO_PATH}" ]; } || { echo "ERROR: ISO not found or empty at ${ISO_PATH}" >&2; exit 1; }
 
 echo "=========================================="
 echo "AWEOS QEMU boot verification"
@@ -82,7 +82,7 @@ annotate_terminal_fault() {
     local debuglog="$1" label="$2"
     local symbol_map="${BUILD_DIR}/linux-x86_64/System.map"
     [ -f "${debuglog}" ] || return 0
-    if [ ! -s "${symbol_map}" ]; then
+    if [ ! -f "${symbol_map}" ] || [ ! -s "${symbol_map}" ]; then
         echo "::error::AWEOS ${label} terminal-fault symbol attribution skipped: ${symbol_map} is missing."
         return 0
     fi
@@ -169,14 +169,14 @@ if [ "${TARGET_MODE}" = "all" ] || [ "${TARGET_MODE}" = "uefi" ]; then
             /usr/share/ovmf/OVMF.fd \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
             /usr/share/OVMF/OVMF_CODE.fd; do
-            if [ -f "${candidate}" ]; then
+            if [ -f "${candidate}" ] && [ -s "${candidate}" ]; then
                 UEFI_FIRMWARE="${candidate}"
                 break
             fi
         done
     fi
 
-    if [ -n "${UEFI_FIRMWARE}" ] && [ -f "${UEFI_FIRMWARE}" ]; then
+    if [ -n "${UEFI_FIRMWARE}" ] && [ -f "${UEFI_FIRMWARE}" ] && [ -s "${UEFI_FIRMWARE}" ]; then
         test_boot "UEFI" "${UEFI_LOG}" \
             qemu-system-x86_64 -machine q35 -m 2048M -bios "${UEFI_FIRMWARE}" \
             -cdrom "${ISO_PATH}" -display none -serial stdio -no-reboot

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://33id.awe/schemas/project-manifest.schema.json",
+  "auditedAt": "2026-12-16",
+  "auditedCommit": "d187caab05a82a977fa99d38111f0358f7b83d30",
+  "capabilities": [
+    "linux-kernel-out-of-tree-build",
+    "limine-boot-configuration",
+    "rust-aweui-userland-workspace",
+    "rootfs-initramfs-iso-disk-image-build-scripts",
+    "qemu-boot-test-harness",
+    "honest-system-diagnostics-script",
+    "33id-project-manifest",
+    "local-33id-device-identity-generation",
+    "first-boot-local-device-identity-hook",
+    "openssl-rootfs-provisioning",
+    "awenet-status-config-surface-not-connected",
+    "wlin-aosin-iso-fail-closed-audit-fixes",
+    "local-33id-device-approval-request-grant (signed, expiring, approved-local-only; not remote auth)",
+    "sha256-artifact-verification (ISO sidecar + awe-verify-sha256, fail-closed)",
+    "diagnostics-json-summary",
+    "honest-aweos-info (observed values only, no invented version/CPU/init/health claim)",
+    "awepkg-fail-closed-install-remove (signed payloads, no empty/rootless fake-success installs)",
+    "atomic-disk-image-assembly (validate-first, temp+rename, exact partition sizing)",
+    "fail-closed-runtime-library-copying (ldd-verified incl. ELF interpreter, rootfs+initramfs)",
+    "gnome-rootfs-mount-safety (trap before mount, unmount+verify before packing, no host resolv.conf)",
+    "kernel-config-boot-critical-verification (array config tool, =y required, no modules shipped)",
+    "rootfs-layout-validation-hardening (shadow/tmp perms, helper executables, AWENET honesty, no private keys in image)",
+    "packages-status-backend (awe-packages-status validates the real awepkg database, --json surface, corrupt fails closed)",
+    "system-status-aggregator (awe-system-status delegates to packages/diagnostics/identity/AWENET tools, cross-checks helper JSON vs exit code, overall OK unreachable while identity local-unapproved and AWENET not connected)"
+  ],
+  "conformance": {
+    "evidence": [
+      "https://github.com/ARARAT33/AWEOS/commit/d187caab05a82a977fa99d38111f0358f7b83d30",
+      "https://github.com/ARARAT33/AWEOS/blob/d187caab05a82a977fa99d38111f0358f7b83d30/Makefile",
+      "https://github.com/ARARAT33/AWEOS/blob/d187caab05a82a977fa99d38111f0358f7b83d30/limine.conf",
+      "https://github.com/ARARAT33/AWEOS/blob/d187caab05a82a977fa99d38111f0358f7b83d30/scripts/run-qemu-tests.sh",
+      "https://github.com/ARARAT33/AWEOS/blob/d187caab05a82a977fa99d38111f0358f7b83d30/docs/AI-DEVELOPMENT-LOG.md"
+    ],
+    "grade": "Not graded",
+    "maturityLevel": 1,
+    "score": null,
+    "status": "documented"
+  },
+  "deployment": "Locally/CI-built x86_64 ISO and raw disk image with Limine boot path; no hosted backend and no runtime dependency on the 33ID website or repository",
+  "identity": {
+    "notes": "Local Ed25519 device identity generation/verification exists (scripts/awe-device-identity.sh) with an idempotent fail-closed first-boot hook (scripts/awe-firstboot-identity.sh, wired into /sbin/init and a GNOME systemd unit); openssl is provisioned into the busybox rootfs from the build host when present (AWEOS_REQUIRE_OPENSSL=1 makes its absence a build error) and installed explicitly in the GNOME rootfs; the identity state directory ships empty (0700) and the rootfs validator rejects a baked-in identity or an init that does not invoke the hook. A signed, expiring local approval request/grant flow exists (scripts/awe-device-approval.sh, approved-local-only, window-validated), but identity status remains local-unapproved: this is not 33ID authentication, login, or remote device approval, none of which exist in AWEOS yet. AWENET has only an honest status/config surface (scripts/awe-awenet-status.sh, /etc/aweos/awenet.conf disabled, no client): NOT-CONNECTED, nothing simulated. Boot/install success was not verified in the 2026-12-16 audit (no kernel/ISO/QEMU run).",
+    "standard": "33ID",
+    "status": "not-implemented"
+  },
+  "infrastructure": {
+    "backendRequired": false,
+    "hosting": "none (local image build; GitHub source/CI only)",
+    "paidServices": false
+  },
+  "project": "AWEOS",
+  "repository": "https://github.com/ARARAT33/AWEOS",
+  "role": "Linux-based operating system and user environment (distinct from the independent AWE_OS_Cellkernel kernel; the vendored linux/ tree is read-only and built out-of-tree)",
+  "schemaVersion": 1
+}

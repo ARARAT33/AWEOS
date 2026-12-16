@@ -14,6 +14,7 @@ cat > transaction_test.c <<'C_TEST'
 #include "logging.h"
 #include "installer.h"
 #include "updater.h"
+#include "wlin.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -197,6 +198,53 @@ int main(void) {
     if (check(boot_calls == 0, "installer/updater must not write bootloader files")) return 1;
     if (check(iso_calls == 2, "updater should validate the candidate ISO during preflight and transaction validation")) return 1;
 
+    /* WLIN must fail closed exactly like installer/updater: no invented
+     * disk, no fake boot staging, no success claim. */
+    wlin_state_t wlin_probe = {0};
+    detect_boot_mode_result = AWEOS_ERR_IO;
+    if (check(wlin_init(&wlin_probe, "/tmp/fake-aweos.iso") == AWEOS_ERR_IO,
+              "wlin must reject firmware-detection failure")) return 1;
+    if (check(wlin_probe.boot_mode == BOOT_MODE_UNKNOWN,
+              "wlin failed firmware detection must remain unknown")) return 1;
+
+    detect_boot_mode_result = AWEOS_OK;
+    detected_boot_mode = BOOT_MODE_UNKNOWN;
+    if (check(wlin_init(&wlin_probe, "/tmp/fake-aweos.iso") == AWEOS_ERR_TRANSACTION,
+              "wlin must reject an unknown firmware mode")) return 1;
+
+    detected_boot_mode = BOOT_MODE_UEFI;
+    storage_discover_result = AWEOS_ERR_IO;
+    if (check(wlin_init(&wlin_probe, "/tmp/fake-aweos.iso") == AWEOS_ERR_IO,
+              "wlin must reject storage-discovery errors")) return 1;
+
+    storage_discover_result = AWEOS_OK;
+    storage_disk_count = 0;
+    if (check(wlin_init(&wlin_probe, "/tmp/fake-aweos.iso") == AWEOS_ERR_NOT_FOUND,
+              "wlin must reject an empty disk inventory instead of inventing a target")) return 1;
+
+    storage_disk_count = 1;
+    storage_partition_count = 1;
+    wlin_state_t wlin = {0};
+    if (check(wlin_init(&wlin, "/tmp/fake-aweos.iso") == AWEOS_OK,
+              "wlin preflight initialization with a test ISO stub")) return 1;
+    if (check(!wlin.staged_for_reboot, "wlin must not start staged")) return 1;
+
+    wlin.target_disk_idx = 5;
+    if (check(wlin_plan(&wlin) == AWEOS_ERR_INVALID_PARAM,
+              "wlin plan must reject an out-of-range target disk")) return 1;
+    wlin.target_disk_idx = 0;
+    if (check(wlin_plan(&wlin) == AWEOS_OK, "wlin plan with a real target disk")) return 1;
+
+    if (check(wlin_stage_boot(&wlin) == AWEOS_ERR_STAGE,
+              "wlin boot staging backend is unimplemented and must refuse")) return 1;
+    if (check(!wlin.staged_for_reboot,
+              "wlin must never claim staged_for_reboot without a staging backend")) return 1;
+    if (check(wlin_execute(&wlin) == AWEOS_ERR_STAGE,
+              "wlin execute must stop at unimplemented staging")) return 1;
+    if (check(!wlin.staged_for_reboot, "wlin execute must not fake staging")) return 1;
+    if (check(archive_calls == 0 && boot_calls == 0,
+              "wlin must not archive user data or write bootloader files")) return 1;
+
     FILE *unexpected = fopen("limine.conf", "r");
     if (unexpected) {
         fclose(unexpected);
@@ -208,9 +256,10 @@ int main(void) {
 C_TEST
 
 cc -std=c11 -Wall -Wextra -Werror \
-    -I"$repo_root/src/core" -I"$repo_root/src/installer" -I"$repo_root/src/updater" \
+    -I"$repo_root/src/core" -I"$repo_root/src/installer" -I"$repo_root/src/updater" -I"$repo_root/src/wlin" \
     "$repo_root/src/core/transaction.c" \
     "$repo_root/src/installer/installer.c" \
     "$repo_root/src/updater/updater.c" \
+    "$repo_root/src/wlin/wlin_core.c" \
     transaction_test.c -o transaction_test
 ./transaction_test
