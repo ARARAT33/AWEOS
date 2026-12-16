@@ -8,15 +8,17 @@
 #     OpenSSL RSA-SHA256. Unsigned or unverifiable packages are refused.
 #   - AWEOS_AWEPKG_ALLOW_UNSIGNED=1 is an explicit administrator override;
 #     it skips ONLY the signature check, never path safety validation.
-#   - Payloads must not contain symlinks or '..' path components.
+#   - Payloads must not contain symlinks, special files (device nodes,
+#     fifos, sockets) or '..' path components, and must contain a
+#     non-empty root/ tree: an install that copies nothing is a
+#     failure, never a success.
 #   - Installation is staged; package metadata is written only after the
 #     payload copy succeeded.
+set -u
 
 SYS_ROOT="${AWEOS_AWEPKG_ROOT:-/}"
 DB_DIR="${SYS_ROOT}/var/lib/awepkg"
 TRUST_ANCHOR="${SYS_ROOT}/etc/awepkg/trusted.pub"
-
-mkdir -p "$DB_DIR" 2>/dev/null || true
 
 CMD="${1:-help}"
 ARG="${2:-}"
@@ -86,7 +88,9 @@ validate_payload_archive() {
     return 0
 }
 
-# Validate the extracted payload tree: no symlinks, no '..' components.
+# Validate the extracted payload tree: no symlinks, no special files
+# (device nodes/fifos/sockets a tar could plant and cp -a would copy
+# into the system), no '..' components.
 validate_payload_tree() {
     payload_dir="$1"
     if [ ! -d "$payload_dir" ]; then
@@ -95,6 +99,10 @@ validate_payload_tree() {
     fi
     if find "$payload_dir" -type l -print -quit 2>/dev/null | grep -q .; then
         echo "Error: payload contains symlinks; refusing to install." >&2
+        return 1
+    fi
+    if find "$payload_dir" ! -type f ! -type d -print -quit 2>/dev/null | grep -q .; then
+        echo "Error: payload contains special files (device/fifo/socket); refusing to install." >&2
         return 1
     fi
     if find "$payload_dir" \( -name '..' -o -path '*/../*' \) -print -quit 2>/dev/null | grep -q .; then
@@ -118,17 +126,26 @@ keygen_keys() {
         echo "Error: openssl is not available; cannot generate signing keys." >&2
         return 1
     fi
-    if [ -e "$out_dir" ]; then
+    if [ -e "$out_dir" ] || [ -L "$out_dir" ]; then
         echo "Error: '$out_dir' already exists; refusing to overwrite signing keys." >&2
         return 1
     fi
-    if ! mkdir -p "$out_dir"; then
+    # Create parents, then the output directory itself without -p so a
+    # pre-planted symlink at $out_dir can never redirect key material.
+    if ! mkdir -p "$(dirname "$out_dir")" || ! mkdir "$out_dir"; then
         echo "Error: cannot create $out_dir" >&2
+        return 1
+    fi
+    if ! chmod 0700 "$out_dir"; then
+        rm -rf "$out_dir"
+        echo "Error: cannot restrict permissions on $out_dir; no keys generated." >&2
         return 1
     fi
     priv="$out_dir/awepkg-signing-private.pem"
     pub="$out_dir/awepkg-signing-public.pem"
-    if ! openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$priv" >/dev/null 2>&1; then
+    # umask 077 so the private key is never briefly world-readable
+    # between openssl creating it and a later chmod.
+    if ! ( umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$priv" ) >/dev/null 2>&1; then
         rm -rf "$out_dir"
         echo "Error: key generation failed." >&2
         return 1
@@ -138,8 +155,11 @@ keygen_keys() {
         echo "Error: public key derivation failed." >&2
         return 1
     fi
-    chmod 0600 "$priv"
-    chmod 0644 "$pub"
+    if ! chmod 0600 "$priv" || ! chmod 0644 "$pub"; then
+        rm -rf "$out_dir"
+        echo "Error: cannot set key file permissions; keys removed." >&2
+        return 1
+    fi
     echo "AWEOS awepkg signing keypair generated:"
     echo "  private (keep offline, mode 0600): $priv"
     echo "  public  (provision as trust anchor): $pub"
@@ -175,9 +195,14 @@ sign_payload() {
         echo "Error: signing failed." >&2
         return 1
     fi
+    # No predictable-name fallback: a pre-planted symlink at
+    # /tmp/awepkg_vpub.$$ would redirect the openssl write. Fail
+    # closed (and remove the unverified signature) without mktemp.
     verify_key="$(mktemp "${TMPDIR:-/tmp}/awepkg_vpub.XXXXXX" 2>/dev/null)"
-    if [ -z "$verify_key" ]; then
-        verify_key="/tmp/awepkg_vpub.$$"
+    if [ -z "$verify_key" ] || [ ! -f "$verify_key" ]; then
+        rm -f "$sig_out"
+        echo "Error: cannot create a safe temporary file for signature verification; signature file removed." >&2
+        return 1
     fi
     if ! openssl pkey -in "$key" -pubout -out "$verify_key" >/dev/null 2>&1 \
         || ! openssl dgst -sha256 -verify "$verify_key" -signature "$sig_out" "$payload" >/dev/null 2>&1; then
@@ -192,6 +217,7 @@ sign_payload() {
 
 case "$CMD" in
     list)
+        [ $# -le 1 ] || { echo "Usage: awepkg list" >&2; exit 2; }
         echo "========================================"
         echo "        AWEOS Installed Packages        "
         echo "========================================"
@@ -212,9 +238,9 @@ case "$CMD" in
         ;;
 
     info)
-        if [ -z "$ARG" ]; then
-            echo "Usage: awepkg info <package_name>"
-            exit 1
+        if [ -z "$ARG" ] || [ $# -gt 2 ]; then
+            echo "Usage: awepkg info <package_name>" >&2
+            exit 2
         fi
         safe_name "$ARG" || exit 1
         META_FILE="$DB_DIR/${ARG}.meta"
@@ -227,19 +253,26 @@ case "$CMD" in
         ;;
 
     install)
-        if [ -z "$ARG" ] || [ ! -f "$ARG" ]; then
-            echo "Usage: awepkg install <package_file.awe>"
+        if [ -z "$ARG" ] || [ $# -gt 2 ]; then
+            echo "Usage: awepkg install <package_file.awe>" >&2
+            exit 2
+        fi
+        if [ ! -f "$ARG" ]; then
+            echo "Error: package file not found: $ARG" >&2
             exit 1
         fi
 
+        # Staging must be a fresh mktemp directory. No predictable
+        # $$-named fallback: a pre-planted symlink there would let a
+        # package unpack (and rm -rf) outside the staging area.
+        TMP_DIR=""
         if command -v mktemp >/dev/null 2>&1; then
-            TMP_DIR="$(mktemp -d "${SYS_ROOT}/tmp/awepkg_install_XXXXXX" 2>/dev/null || mktemp -d)"
-        else
-            TMP_DIR="${SYS_ROOT}/tmp/awepkg_install_$$"
-            rm -rf "$TMP_DIR"
-            mkdir -p "$TMP_DIR"
+            TMP_DIR="$(mktemp -d "${SYS_ROOT}/tmp/awepkg_install_XXXXXX" 2>/dev/null || mktemp -d 2>/dev/null)"
         fi
-        mkdir -p "$TMP_DIR"
+        if [ -z "$TMP_DIR" ] || [ ! -d "$TMP_DIR" ] || [ -L "$TMP_DIR" ]; then
+            echo "Error: cannot create a safe staging directory (mktemp required); refusing to install." >&2
+            exit 1
+        fi
 
         if ! validate_payload_archive "$ARG"; then rm -rf "$TMP_DIR"; exit 1; fi
         if ! tar -xzf "$ARG" -C "$TMP_DIR" 2>/dev/null; then
@@ -263,13 +296,18 @@ case "$CMD" in
 
         if [ -f "$TMP_DIR/payload.tar.gz" ]; then
             PAYLOAD_DIR="$TMP_DIR/payload"
-            mkdir -p "$PAYLOAD_DIR"
+            mkdir -p "$PAYLOAD_DIR" || die "Cannot create payload staging directory" "$TMP_DIR"
             if ! validate_payload_archive "$TMP_DIR/payload.tar.gz"; then rm -rf "$TMP_DIR"; exit 1; fi
             if ! tar -xzf "$TMP_DIR/payload.tar.gz" -C "$PAYLOAD_DIR" 2>/dev/null; then
                 die "Failed to unpack payload of $PKG_NAME" "$TMP_DIR"
             fi
             validate_payload_tree "$PAYLOAD_DIR" || { rm -rf "$TMP_DIR"; exit 1; }
             SRC_ROOT="$PAYLOAD_DIR/root"
+            # A payload without root/ installs nothing; that is a
+            # malformed package, not a successful install.
+            if [ ! -d "$SRC_ROOT" ]; then
+                die "Invalid package: payload.tar.gz contains no root/ tree; nothing installed." "$TMP_DIR"
+            fi
         else
             # Explicit administrator-only legacy layout support (unsigned mode).
             if [ "${AWEOS_AWEPKG_ALLOW_UNSIGNED:-0}" != "1" ]; then
@@ -282,15 +320,22 @@ case "$CMD" in
         echo "Installing package '$PKG_NAME' version '$PKG_VER'..."
 
         # Record the file list BEFORE any copy; metadata is written only
-        # after the payload copy fully succeeds.
-        if [ -d "$SRC_ROOT" ]; then
-            ( cd "$SRC_ROOT" && find . -type f ! -name '.' ) | sed 's|^\./||' > "$TMP_DIR/${PKG_NAME}.files"
-            mkdir -p "$SYS_ROOT" 2>/dev/null || true
-            if ! cp -a "$SRC_ROOT/." "$SYS_ROOT/"; then
-                die "Payload copy failed; package $PKG_NAME was NOT registered." "$TMP_DIR"
-            fi
-            cp "$TMP_DIR/${PKG_NAME}.files" "$DB_DIR/${PKG_NAME}.files" || { rm -rf "$TMP_DIR"; exit 1; }
+        # after the payload copy fully succeeds. An empty root/ tree
+        # installs nothing and is refused, never reported as success.
+        if ! ( cd "$SRC_ROOT" && find . -type f ) > "$TMP_DIR/.files.raw"; then
+            die "Cannot list payload files of $PKG_NAME; nothing installed." "$TMP_DIR"
         fi
+        sed 's|^\./||' "$TMP_DIR/.files.raw" > "$TMP_DIR/${PKG_NAME}.files" \
+            || die "Cannot record payload file list of $PKG_NAME; nothing installed." "$TMP_DIR"
+        if [ ! -s "$TMP_DIR/${PKG_NAME}.files" ]; then
+            die "Invalid package: payload root/ tree is empty; nothing installed." "$TMP_DIR"
+        fi
+        mkdir -p "$SYS_ROOT" "$DB_DIR" \
+            || die "Cannot create $SYS_ROOT or package database $DB_DIR; nothing installed." "$TMP_DIR"
+        if ! cp -a "$SRC_ROOT/." "$SYS_ROOT/"; then
+            die "Payload copy failed; package $PKG_NAME was NOT registered." "$TMP_DIR"
+        fi
+        cp "$TMP_DIR/${PKG_NAME}.files" "$DB_DIR/${PKG_NAME}.files" || { rm -rf "$TMP_DIR"; exit 1; }
 
         cp "$TMP_DIR/manifest.meta" "$DB_DIR/${PKG_NAME}.meta" || { rm -rf "$TMP_DIR"; exit 1; }
         rm -rf "$TMP_DIR"
@@ -298,9 +343,9 @@ case "$CMD" in
         ;;
 
     remove)
-        if [ -z "$ARG" ]; then
-            echo "Usage: awepkg remove <package_name>"
-            exit 1
+        if [ -z "$ARG" ] || [ $# -gt 2 ]; then
+            echo "Usage: awepkg remove <package_name>" >&2
+            exit 2
         fi
         safe_name "$ARG" || exit 1
 
@@ -314,31 +359,60 @@ case "$CMD" in
 
         echo "Removing package '$ARG'..."
 
+        remove_failed=0
         if [ -f "$FILES_LIST" ]; then
             while read -r file; do
-                # Validate every stored path: relative, no '..' components.
-                case "$file" in
-                    ''|/*|*..*) continue ;;
+                # Validate every stored path: relative, no '..'
+                # components (a name merely containing ".." as a
+                # substring, e.g. foo..bar, is a legitimate file).
+                case "/$file/" in
+                    '//'|'//'*|*/../*) continue ;;
                 esac
-                rm -f "$SYS_ROOT/$file" 2>/dev/null || true
+                # Refuse to follow a symlinked parent directory out
+                # of the system root.
+                parent_dir="$(dirname "$file")"
+                walk="$SYS_ROOT"; rest="$parent_dir"; escaped=0
+                while [ "$rest" != "." ] && [ -n "$rest" ]; do
+                    comp="${rest%%/*}"
+                    if [ "$comp" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+                    [ -n "$comp" ] || continue
+                    if [ -L "$walk/$comp" ]; then escaped=1; break; fi
+                    walk="$walk/$comp"
+                done
+                if [ "$escaped" -eq 1 ]; then
+                    echo "Warning: skipping '$file': a parent directory is a symlink out of $SYS_ROOT" >&2
+                    continue
+                fi
+                if ! rm -f "$SYS_ROOT/$file" 2>/dev/null; then
+                    echo "Error: could not remove $SYS_ROOT/$file" >&2
+                    remove_failed=1
+                fi
             done < "$FILES_LIST"
-            rm -f "$FILES_LIST"
         fi
 
-        rm -f "$META_FILE"
+        if [ "$remove_failed" -ne 0 ]; then
+            echo "Error: package '$ARG' was only partially removed; metadata kept so removal can be retried." >&2
+            exit 1
+        fi
+        rm -f "$FILES_LIST" "$META_FILE" || {
+            echo "Error: payload files removed but package metadata could not be removed." >&2
+            exit 1
+        }
         echo "Successfully removed package '$ARG'."
         ;;
 
     keygen)
+        [ $# -le 2 ] || { echo "Usage: awepkg keygen <output_dir>" >&2; exit 2; }
         keygen_keys "$ARG" || exit 1
         ;;
 
     sign)
         # awepkg sign <payload.tar.gz> <private.pem> <output.sig>
+        [ $# -le 4 ] || { echo "Usage: awepkg sign <payload.tar.gz> <private.pem> <manifest.sig>" >&2; exit 2; }
         sign_payload "$ARG" "${3:-}" "${4:-}" || exit 1
         ;;
 
-    *)
+    help)
         echo "AWEOS Package Manager (awepkg) v2.1.0"
         echo "Usage: awepkg {list|info|install|remove|keygen|sign|help} [args]"
         echo ""
@@ -346,5 +420,11 @@ case "$CMD" in
         echo "manifest.sig) and the trust anchor $TRUST_ANCHOR."
         echo "keygen <dir>  generate an RSA-3072 signing keypair (private 0600, keep offline)"
         echo "sign <payload.tar.gz> <private.pem> <manifest.sig>  sign a payload for a .awe package"
+        ;;
+
+    *)
+        echo "Error: unknown command '$CMD'" >&2
+        echo "Usage: awepkg {list|info|install|remove|keygen|sign|help} [args]" >&2
+        exit 2
         ;;
 esac
