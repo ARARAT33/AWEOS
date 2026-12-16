@@ -2,9 +2,14 @@ use std::{os::unix::io::OwnedFd, sync::{Arc, Mutex}, time::Instant};
 
 use smithay::{
     backend::{
+        allocator::Fourcc,
         input::{InputEvent, KeyboardKeyEvent},
         renderer::{
-            element::{surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement}, Kind},
+            element::{
+                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                Kind,
+            },
             gles::GlesRenderer,
             utils::{draw_render_elements, on_commit_buffer_handler},
             Color32F, Frame, Renderer,
@@ -30,6 +35,8 @@ use wayland_server::{
     Client, ListeningSocket,
 };
 
+use crate::desktop::Overlay;
+use crate::overlay::{rasterize, OverlayPalette};
 use crate::state::AweuiState;
 
 pub struct ManagedWindow {
@@ -161,6 +168,9 @@ pub fn run(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>>
     let start = Instant::now();
     let mut clients = Vec::new();
     let mut first_frame_submitted = false;
+    // Cached control-center overlay: (lines, buffer, width). The
+    // buffer is rebuilt only when the real backend lines change.
+    let mut overlay_cache: Option<(Vec<String>, MemoryRenderBuffer, i32)> = None;
 
     loop {
         let status = winit.dispatch_new_events(|event| match event {
@@ -183,15 +193,69 @@ pub fn run(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>>
 
         let size = backend.window_size();
         let damage = Rectangle::from_size(size);
+
+        // Control-center overlay: snapshot the real backend lines
+        // (refreshed when the overlay was opened) without holding
+        // the UI lock across rendering.
+        let overlay_lines = state.ui.lock().ok().and_then(|ui| {
+            if ui.desktop.overlay == Overlay::ControlCenter {
+                Some((ui.desktop.control_center_lines(), ui.desktop.theme.clone()))
+            } else {
+                None
+            }
+        });
+        if let Some((lines, theme)) = &overlay_lines {
+            let stale = overlay_cache
+                .as_ref()
+                .map(|(cached, _, _)| cached != lines)
+                .unwrap_or(true);
+            if stale {
+                let palette = OverlayPalette::from_theme_colors(
+                    theme.surface, theme.text, theme.muted, theme.accent, theme.danger,
+                );
+                let image = rasterize(lines, &palette);
+                let mut buffer = MemoryRenderBuffer::new(
+                    Fourcc::Argb8888,
+                    (image.width as i32, image.height as i32),
+                    1,
+                    Transform::Normal,
+                    None,
+                );
+                let (w, h) = (image.width as i32, image.height as i32);
+                let _ = buffer.render().draw(|pixels| {
+                    pixels.copy_from_slice(&image.bgra);
+                    Result::<_, ()>::Ok(vec![Rectangle::from_size((w, h).into())])
+                });
+                overlay_cache = Some((lines.clone(), buffer, w));
+            }
+        }
+
         {
             let (renderer, mut framebuffer) = backend.bind()?;
             let elements = state.windows.iter().filter(|window| window.surface.alive()).flat_map(|window| {
                 render_elements_from_surface_tree(renderer, window.surface.wl_surface(), window.loc, 1.0, 1.0, Kind::Unspecified)
             }).collect::<Vec<WaylandSurfaceRenderElement<GlesRenderer>>>();
 
+            // Overlay element built before the frame borrows the
+            // renderer; anchored top-right below the panel.
+            let overlay_element = if overlay_lines.is_some() {
+                overlay_cache.as_ref().and_then(|(_, buffer, width)| {
+                    let x = (size.w - width - 16).max(0) as f64;
+                    MemoryRenderBufferRenderElement::from_buffer(
+                        renderer, (x, 48.0), buffer, None, None, None, Kind::Unspecified,
+                    )
+                    .ok()
+                })
+            } else {
+                None
+            };
+
             let mut frame = renderer.render(&mut framebuffer, size, Transform::Flipped180)?;
             frame.clear(Color32F::new(0.035, 0.04, 0.055, 1.0), &[damage])?;
             draw_render_elements(&mut frame, 1.0, &elements, &[damage])?;
+            if let Some(element) = overlay_element {
+                draw_render_elements(&mut frame, 1.0, &[element], &[damage])?;
+            }
             let _ = frame.finish()?;
 
             let now = start.elapsed().as_millis() as u32;
