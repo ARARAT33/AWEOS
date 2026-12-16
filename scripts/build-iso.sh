@@ -94,4 +94,7 @@ done
 "${LIMINE_TOOL}" bios-install "${ISO_OUTPUT_TMP}"
 test -s "${ISO_OUTPUT_TMP}"
 mv -f -- "${ISO_OUTPUT_TMP}" "${ISO_OUTPUT}"
+VERIFY_SHA256="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/awe-verify-sha256.sh"
+sh "${VERIFY_SHA256}" --write "${ISO_OUTPUT}"
+sh "${VERIFY_SHA256}" "${ISO_OUTPUT}"
 echo "Bootable AWEOS BIOS/UEFI hybrid ISO created at ${ISO_OUTPUT}"

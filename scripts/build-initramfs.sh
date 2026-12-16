@@ -5,34 +5,59 @@ BUILD_DIR="${1:-build}"
 INITRAMFS_DIR="${BUILD_DIR}/initramfs"
 OUTPUT_CPIO="${BUILD_DIR}/aweos-initramfs.cpio.gz"
 
+# Refuse build dirs whose recursive removal could hit unrelated trees,
+# and validate tools/inputs BEFORE removing any previous staging tree.
+case "${BUILD_DIR}" in
+    ''|/|.|..) echo "ERROR: refusing unsafe BUILD_DIR '${BUILD_DIR}'" >&2; exit 1 ;;
+esac
+BUSYBOX_BIN="$(command -v busybox || true)"
+test -n "${BUSYBOX_BIN}" && test -x "${BUSYBOX_BIN}" || { echo "ERROR: busybox binary not found" >&2; exit 1; }
+for tool in cpio gzip ldd; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "ERROR: $tool is required to build a verifiable initramfs" >&2; exit 1; }
+done
+
 echo "Building AWEOS bootstrap initramfs in ${INITRAMFS_DIR}..."
 
 rm -rf "${INITRAMFS_DIR}"
 mkdir -p "${INITRAMFS_DIR}"/{bin,sbin,usr/bin,usr/sbin,dev,proc,sys,run,tmp,etc,mnt/rootfs,mnt/boot}
 
-BUSYBOX_BIN="$(which busybox 2>/dev/null || true)"
-if [ -z "$BUSYBOX_BIN" ]; then
-    echo "Error: busybox binary not found!" >&2
-    exit 1
-fi
-
 cp "$BUSYBOX_BIN" "${INITRAMFS_DIR}/bin/busybox"
-chmod +x "${INITRAMFS_DIR}/bin/busybox"
+chmod 0755 "${INITRAMFS_DIR}/bin/busybox"
 
-# Copy dynamic interpreter and shared libraries if busybox is dynamically linked
-mkdir -p "${INITRAMFS_DIR}"/lib64 "${INITRAMFS_DIR}"/lib/x86_64-linux-gnu
-if [ -f /lib64/ld-linux-x86-64.so.2 ]; then
-    cp /lib64/ld-linux-x86-64.so.2 "${INITRAMFS_DIR}/lib64/"
-fi
-for lib in /lib/x86_64-linux-gnu/libc.so.6 /lib/x86_64-linux-gnu/libresolv.so.2 /lib/x86_64-linux-gnu/libm.so.6 /lib/x86_64-linux-gnu/libutil.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1 /usr/lib/x86_64-linux-gnu/libgcc_s.so.1; do
-    if [ -f "$lib" ]; then
-        cp "$lib" "${INITRAMFS_DIR}/lib/x86_64-linux-gnu/"
-    fi
-done
+# Copy the dynamic interpreter and every shared library busybox actually
+# needs, as reported by ldd. The previous hardcoded library list silently
+# produced an unbootable initramfs (while claiming success) when the host
+# busybox needed anything else or a library was missing on the host.
+ldd_output="$(ldd "${BUSYBOX_BIN}" 2>&1 || true)"
+case "${ldd_output}" in
+    *"not a dynamic executable"*|*"statically linked"*) ;;
+    *"not found"*)
+        echo "ERROR: busybox has unresolved shared libraries; refusing to build a broken initramfs:" >&2
+        echo "${ldd_output}" >&2
+        exit 1 ;;
+    *)
+        libs="$(printf '%s\n' "${ldd_output}" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^\//) print $i }')"
+        if [ -z "${libs}" ]; then
+            echo "ERROR: could not determine busybox runtime libraries from ldd output; refusing to guess" >&2
+            echo "${ldd_output}" >&2
+            exit 1
+        fi
+        while IFS= read -r lib; do
+            [ -n "${lib}" ] || continue
+            test -f "${lib}" || { echo "ERROR: busybox runtime library missing: ${lib}" >&2; exit 1; }
+            install -D -m 0644 "${lib}" "${INITRAMFS_DIR}${lib}"
+        done <<< "${libs}"
+        ;;
+esac
 
 (
     cd "${INITRAMFS_DIR}"
     for applet in $(./bin/busybox --list); do
+        # Applet names become paths; never let one escape bin/.
+        case "${applet}" in
+            ''|.|..|*/*|*[!A-Za-z0-9._+-]*)
+                echo "ERROR: unsafe busybox applet name: '${applet}'" >&2; exit 1 ;;
+        esac
         if [ ! -e "bin/$applet" ] && [ ! -e "sbin/$applet" ] && [ ! -e "usr/bin/$applet" ] && [ ! -e "usr/sbin/$applet" ]; then
             ln -s /bin/busybox "bin/$applet"
         fi
@@ -148,11 +173,21 @@ MARKERS
 exec cttyhack /bin/sh
 INITEOF
 
-chmod +x "${INITRAMFS_DIR}/init"
+chmod 0755 "${INITRAMFS_DIR}/init"
+test -x "${INITRAMFS_DIR}/bin/busybox" || { echo "ERROR: staged busybox is not executable" >&2; exit 1; }
+test -x "${INITRAMFS_DIR}/init" || { echo "ERROR: staged /init is not executable" >&2; exit 1; }
 
+# Pack to a temporary file and publish atomically: a failed pack must
+# not truncate a previously good initramfs into an empty artifact.
+mkdir -p -- "${BUILD_DIR}"
+OUTPUT_TMP="$(mktemp "${BUILD_DIR}/.aweos-initramfs.cpio.gz.XXXXXX")"
+trap 'rm -f -- "$OUTPUT_TMP"' EXIT
 (
     cd "${INITRAMFS_DIR}"
     find . -print0 | cpio --null -o --format=newc | gzip -9
-) > "${OUTPUT_CPIO}"
+) > "${OUTPUT_TMP}"
+test -s "${OUTPUT_TMP}" || { echo "ERROR: packed initramfs is empty" >&2; exit 1; }
+mv -f -- "${OUTPUT_TMP}" "${OUTPUT_CPIO}"
+trap - EXIT
 
 echo "Bootstrap initramfs created successfully at ${OUTPUT_CPIO}"
