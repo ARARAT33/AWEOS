@@ -232,13 +232,45 @@ else
     echo "NOTE: no AWEOS_AWEPKG_TRUST_ANCHOR / AWEOS_AWEPKG_ROOTFS_KEYGEN set; /etc/awepkg/trusted.pub is NOT provisioned and awepkg installs stay fail-closed."
 fi
 
+# ---- Additional trust anchors (key rotation / multiple publishers) ----
+#   AWEOS_AWEPKG_TRUST_ANCHORS="key1.pem:key2.pem"
+#       each entry is validated (fail-closed) and installed into
+#       /etc/awepkg/trusted.d/NN-<basename>.pub; awepkg accepts a package
+#       signature that verifies against ANY provisioned anchor. Rotating a
+#       signing key means provisioning the new key and removing the old
+#       one from trusted.d (no anchor is ever generated on the image).
+if [ -n "${AWEOS_AWEPKG_TRUST_ANCHORS:-}" ]; then
+    command -v openssl >/dev/null 2>&1 || { echo "ERROR: openssl is required to validate AWEOS_AWEPKG_TRUST_ANCHORS" >&2; exit 1; }
+    mkdir -p "${AWEPKG_ETC}/trusted.d"
+    anchor_idx=0
+    ANCHOR_OLDIFS="${IFS:-}"
+    IFS=':'
+    for anchor in ${AWEOS_AWEPKG_TRUST_ANCHORS}; do
+        IFS="${ANCHOR_OLDIFS}"
+        [ -n "$anchor" ] || continue
+        test -s "$anchor" || { echo "ERROR: AWEOS_AWEPKG_TRUST_ANCHORS entry is missing/empty: $anchor" >&2; exit 1; }
+        if ! openssl pkey -pubin -in "$anchor" -noout >/dev/null 2>&1; then
+            echo "ERROR: AWEOS_AWEPKG_TRUST_ANCHORS entry is not a valid public key: $anchor" >&2
+            exit 1
+        fi
+        anchor_idx=$((anchor_idx + 1))
+        install -m 0644 "$anchor" "${AWEPKG_ETC}/trusted.d/$(printf '%02d' "$anchor_idx")-$(basename "$anchor")"
+        echo "AWEOS additional package trust anchor provisioned: $anchor"
+    done
+    IFS="${ANCHOR_OLDIFS}"
+fi
+
 cat > "${AWEPKG_ETC}/README" <<'AWEOF'
 /etc/awepkg/trusted.pub is the awepkg root of trust (RSA public key).
 It is provisioned by the image builder, never committed to the
 repository, never generated on the installed system. Packages whose
 manifest.sig does not verify against it are refused
 (AWEOS_AWEPKG_ALLOW_UNSIGNED=1 skips ONLY the signature check, never
-path safety). See docs/AOSIN-PACKAGE-SIGNING.md.
+path safety). Additional keys may be provisioned under
+/etc/awepkg/trusted.d/ as NN-<name>.pub (sorted); a package signature
+verifying against ANY provisioned anchor is accepted, so rotating a
+signing key means adding the new key there and removing the old one.
+See docs/AOSIN-PACKAGE-SIGNING.md.
 AWEOF
 chmod 0644 "${AWEPKG_ETC}/README"
 

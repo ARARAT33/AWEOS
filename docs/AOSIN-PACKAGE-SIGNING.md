@@ -2,8 +2,11 @@
 
 ## Trust model
 
-- The single root of trust for package installation is the RSA public key
-  installed at `/etc/awepkg/trusted.pub` inside the AWEOS image.
+- The roots of trust for package installation are the RSA public key
+  installed at `/etc/awepkg/trusted.pub` inside the AWEOS image plus any
+  additional keys provisioned under `/etc/awepkg/trusted.d/*.pub`
+  (NN-<name>.pub, sorted). A signature verifying against ANY provisioned
+  anchor is accepted; with no anchor at all, installs fail closed.
 - A `.awe` package is a tar.gz containing exactly:
   - `manifest.meta` (key=value metadata: PKG_NAME, PKG_VER, PKG_DESC, ARCH),
   - `payload.tar.gz` (the files to install, rooted at `root/`),
@@ -68,8 +71,13 @@ builder environment (never from committed files):
 - `AWEOS_AWEPKG_ROOTFS_KEYGEN=1`: generate a fresh throwaway keypair in
   `build/awepkg-keys/` and use its public half as the anchor. For
   development/testing images only; the private key stays in the build tree.
-- With neither set, no anchor is installed and `awepkg install` stays
-  fail-closed (refuses every signature-verified package).
+- `AWEOS_AWEPKG_TRUST_ANCHORS="key1.pem:key2.pem"`: each entry is
+  validated (fail-closed) and installed into `/etc/awepkg/trusted.d/` as
+  `NN-<basename>.pub`. This is the key-rotation path: provision the new
+  signing key, re-sign packages, then remove the old key from trusted.d
+  (a rebuild without it revokes it).
+- With no anchor set at all, no anchor is installed and `awepkg install`
+  stays fail-closed (refuses every signature-verified package).
 
 ## Test coverage
 
@@ -77,15 +85,18 @@ builder environment (never from committed files):
   refusal, atomic metadata, safe removal.
 - `scripts/test-awepkg-signing.sh`: keygen (modes, overwrite refusal),
   sign round-trip, missing-input failure, signed-package install against
-  a provisioned anchor, tampered-payload refusal.
+  a provisioned anchor, tampered-payload refusal, multiple-anchor
+  verification (trusted.d install, unprovisioned-key refusal, anchor
+  removal revoking trust, garbage extra anchor not breaking the primary).
 
 ## Honest status
 
-- Implemented: keygen, sign, fail-closed install verification, trust-anchor
-  provisioning by the image builder, regression tests (CI-confirmed via
-  `make test-shell`).
-- Not implemented yet: a package repository/registry with revocation,
-  multiple trusted anchors, key rotation, AOSIN GUI discovery/store
-  integration on top of these primitives, and sandboxed execution of
-  package payloads. Do not treat package distribution as production-ready
-  until those exist.
+- Implemented: keygen, sign, fail-closed install verification,
+  single- and multi-anchor trust-anchor provisioning by the image builder
+  (`trusted.pub` + `trusted.d/`), anchor-rotation semantics (accept any
+  provisioned anchor; removal revokes), `awepkg trust` reporting, and
+  regression tests (CI-confirmed via `make test-shell`).
+- Not implemented yet: a package repository/registry with remote
+  revocation lists, AOSIN GUI discovery/store integration on top of
+  these primitives, and sandboxed execution of package payloads. Do not
+  treat package distribution as production-ready until those exist.

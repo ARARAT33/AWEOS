@@ -763,3 +763,30 @@
 1. Read the exact-head Userland Validation and image/boot results for this commit; confirm `make test-shell` passes.
 2. If green, open the image/boot run's terminal-fault annotation and attribute the fatal RIP to a kernel symbol.
 3. Then design the narrowly scoped boot fix with a regression test.
+
+
+## 2026-12-17 run - awepkg multi-anchor trust (trusted.d) and key-rotation semantics
+
+### Repository and CI state inspected
+- Default branch head `c9053fee` (2026-12-16 sh-invocation fix + Linux sync bot commits). The branch is named `master` on GitHub (no `main` ref exists); all work stays on this primary branch, per the standing main-only directive.
+- CI results remain unreadable from this connector environment (check-runs REST blocked, Actions HTML has no run links), as recorded in previous runs. No CI pass is claimed for previous heads or for this commit.
+
+### Change (direct commit on the primary branch; no branches, PRs, force-pushes; no files under /linux touched)
+- `scripts/awepkg.sh` (v2.1.0 -> v2.2.0): signature verification now accepts a payload that verifies against ANY provisioned trust anchor - the primary `/etc/awepkg/trusted.pub` plus every `/etc/awepkg/trusted.d/*.pub` (sorted). With no anchor provisioned at all, installs still fail closed; a garbage or unrelated extra anchor only fails its own verification attempt and never widens or breaks trust. New `awepkg trust` command reports the provisioned anchors (no secrets).
+- `scripts/build-rootfs.sh`: new `AWEOS_AWEPKG_TRUST_ANCHORS="key1.pem:key2.pem"` builder variable provisions additional, openssl-validated public keys into `/etc/awepkg/trusted.d/NN-<basename>.pub`. This closes the recorded rotation gap: rotate = provision the new key via trusted.d, re-sign, rebuild without the old key. Anchors are still never committed and never generated inside the image.
+- `scripts/test-awepkg-signing.sh`: new Tier 4 - a package signed by an unprovisioned key is refused with no metadata written; the same package installs once its key is provisioned under trusted.d; removing the anchor revokes trust; a garbage extra anchor does not break verification against the valid primary anchor.
+- `docs/AOSIN-PACKAGE-SIGNING.md`: trust model, provisioning, test coverage and honest-status sections updated (multiple anchors and rotation are implemented; a repository/registry with remote revocation lists, AOSIN store integration and payload sandboxing remain open).
+
+### Validation status
+- This environment has no openssl/tar/gzip, so the extended regression was NOT executed locally; it runs in the exact-head Userland Validation `make test-shell` step, which also `sh -n`/`bash -n` checks every modified shell file. No CI pass is claimed for this commit.
+- No kernel build, ISO build, or QEMU boot was run. No boot success is claimed.
+
+### Remaining issues (updated)
+1. The x86_64 image/boot workflow remains red from previous runs; the terminal-fault attribution (`pc=0xffffffff8717c593`) must be read from a boot run's annotations before any boot-path change.
+2. Package repository/registry with remote revocation lists, AOSIN GUI/store integration, and payload sandboxing remain unimplemented.
+3. AYUI DRM/KMS backend, least-privilege session split, and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm the extended signing suite (including Tier 4) passes in `make test-shell`.
+2. Open the latest image/boot run's failure summary and attribute the terminal fault to a kernel symbol.
+3. Then design the narrowly scoped boot fix with a regression test.

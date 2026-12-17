@@ -77,6 +77,40 @@ if command -v gzip >/dev/null 2>&1 && tar -tzf "$payload" >/dev/null 2>&1; then
     cp "$keys/awepkg-signing-public.pem" "$sysroot2/etc/awepkg/trusted.pub"
     expect_fail "tampered payload refused" env AWEOS_AWEPKG_ROOT="$sysroot2" sh "$awepkg" install "$tampered"
     test ! -e "$sysroot2/var/lib/awepkg/hello.meta" || { echo "FAIL: tampered package wrote metadata" >&2; exit 1; }
+
+    # ---- Tier 4: multiple trust anchors and rotation ----
+    keys2="$tmp_root/keys2"
+    expect_pass "second keygen creates another keypair" sh "$awepkg" keygen "$keys2"
+    sig2="$tmp_root/manifest2.sig"
+    expect_pass "sign with the second key" sh "$awepkg" sign "$payload" "$keys2/awepkg-signing-private.pem" "$sig2"
+    meta2="$tmp_root/manifest2.meta"
+    printf 'PKG_NAME=hello2\nPKG_VER=1.0\nPKG_DESC=Second anchor fixture\nARCH=x86_64\n' > "$meta2"
+    pkg2="$tmp_root/hello2-1.0.awe"
+    (cd "$tmp_root" && tar -czf "$pkg2" manifest2.meta payload.tar.gz manifest2.sig) || { echo "FAIL: could not pack second .awe fixture" >&2; exit 1; }
+
+    sysroot3="$tmp_root/sysroot3"
+    mkdir -p "$sysroot3/etc/awepkg"
+    cp "$keys/awepkg-signing-public.pem" "$sysroot3/etc/awepkg/trusted.pub"
+    expect_fail "package signed by an unprovisioned key is refused" env AWEOS_AWEPKG_ROOT="$sysroot3" sh "$awepkg" install "$pkg2"
+    test ! -e "$sysroot3/var/lib/awepkg/hello2.meta" || { echo "FAIL: unprovisioned-key package wrote metadata" >&2; exit 1; }
+
+    # Provision the second key under trusted.d; the same package installs.
+    mkdir -p "$sysroot3/etc/awepkg/trusted.d"
+    cp "$keys2/awepkg-signing-public.pem" "$sysroot3/etc/awepkg/trusted.d/10-second.pub"
+    expect_pass "package installs against a trusted.d anchor" env AWEOS_AWEPKG_ROOT="$sysroot3" sh "$awepkg" install "$pkg2"
+    test -f "$sysroot3/var/lib/awepkg/hello2.meta" || { echo "FAIL: trusted.d install did not write metadata" >&2; exit 1; }
+
+    # Removing the anchor revokes trust (rotation/revocation semantics).
+    rm -f "$sysroot3/etc/awepkg/trusted.d/10-second.pub"
+    expect_fail "removed trusted.d anchor revokes trust" env AWEOS_AWEPKG_ROOT="$sysroot3" sh "$awepkg" install "$pkg2"
+
+    # A garbage extra anchor must not break verification against the
+    # valid primary anchor (it only fails its own attempt).
+    sysroot4="$tmp_root/sysroot4"
+    mkdir -p "$sysroot4/etc/awepkg/trusted.d"
+    cp "$keys/awepkg-signing-public.pem" "$sysroot4/etc/awepkg/trusted.pub"
+    printf 'not-a-key\n' > "$sysroot4/etc/awepkg/trusted.d/00-garbage.pub"
+    expect_pass "garbage extra anchor does not break the primary anchor" env AWEOS_AWEPKG_ROOT="$sysroot4" sh "$awepkg" install "$pkg"
 fi
 
 echo "PASS: awepkg keygen/sign round-trip and fail-closed signing checks."

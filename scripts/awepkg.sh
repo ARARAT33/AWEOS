@@ -15,6 +15,7 @@
 SYS_ROOT="${AWEOS_AWEPKG_ROOT:-/}"
 DB_DIR="${SYS_ROOT}/var/lib/awepkg"
 TRUST_ANCHOR="${SYS_ROOT}/etc/awepkg/trusted.pub"
+TRUST_DIR="${SYS_ROOT}/etc/awepkg/trusted.d"
 
 mkdir -p "$DB_DIR" 2>/dev/null || true
 
@@ -42,8 +43,27 @@ safe_name() {
     return 0
 }
 
-# Verify payload.tar.gz against the trust anchor. Fails closed when
-# OpenSSL, the trust anchor or the signature is missing/invalid.
+# List every provisioned trust anchor: the primary trusted.pub plus any
+# trusted.d/*.pub additional keys (sorted by filename). Only non-empty
+# readable files are listed; a garbage entry simply fails its openssl
+# verification attempt below and can never widen trust by itself.
+trust_anchor_files() {
+    if [ -s "$TRUST_ANCHOR" ] && [ -r "$TRUST_ANCHOR" ]; then
+        printf '%s\n' "$TRUST_ANCHOR"
+    fi
+    if [ -d "$TRUST_DIR" ]; then
+        # Deterministic order: trusted.d/NN-<name>.pub sorted by filename.
+        for anchor in $(ls "$TRUST_DIR"/*.pub 2>/dev/null | sort); do
+            if [ -s "$anchor" ] && [ -r "$anchor" ]; then
+                printf '%s\n' "$anchor"
+            fi
+        done
+    fi
+}
+
+# Verify payload.tar.gz against the provisioned trust anchors. The signature
+# is accepted when it verifies against AT LEAST ONE anchor; if none verifies,
+# or no anchor is provisioned at all, installation fails closed.
 verify_signature() {
     pkg_dir="$1"
     if ! command -v openssl >/dev/null 2>&1; then
@@ -58,12 +78,24 @@ verify_signature() {
         echo "Error: package is missing manifest.sig (refusing unsigned package)" >&2
         return 1
     fi
-    if [ ! -s "$TRUST_ANCHOR" ]; then
-        echo "Error: trust anchor $TRUST_ANCHOR is missing or empty; refusing to install." >&2
+    anchors_found=0
+    verified=0
+    while IFS= read -r anchor; do
+        [ -n "$anchor" ] || continue
+        anchors_found=$((anchors_found + 1))
+        if openssl dgst -sha256 -verify "$anchor" -signature "$pkg_dir/manifest.sig" "$pkg_dir/payload.tar.gz" >/dev/null 2>&1; then
+            verified=1
+            break
+        fi
+    done <<ANCHORS
+$(trust_anchor_files)
+ANCHORS
+    if [ "$anchors_found" -eq 0 ]; then
+        echo "Error: no trust anchor provisioned ($TRUST_ANCHOR or $TRUST_DIR/*.pub); refusing to install." >&2
         return 1
     fi
-    if ! openssl dgst -sha256 -verify "$TRUST_ANCHOR" -signature "$pkg_dir/manifest.sig" "$pkg_dir/payload.tar.gz" >/dev/null 2>&1; then
-        echo "Error: signature verification FAILED for $pkg_dir/payload.tar.gz against $TRUST_ANCHOR." >&2
+    if [ "$verified" -ne 1 ]; then
+        echo "Error: signature verification FAILED for $pkg_dir/payload.tar.gz against all $anchors_found trust anchor(s)." >&2
         return 1
     fi
     return 0
@@ -338,13 +370,33 @@ case "$CMD" in
         sign_payload "$ARG" "${3:-}" "${4:-}" || exit 1
         ;;
 
+    trust)
+        # awepkg trust - report the provisioned trust anchors (no secrets).
+        echo "Primary trust anchor: $TRUST_ANCHOR"
+        if [ -s "$TRUST_ANCHOR" ]; then
+            echo "  present"
+        else
+            echo "  MISSING (signature-verified installs are refused)"
+        fi
+        echo "Additional anchors ($TRUST_DIR):"
+        FOUND_ANCHOR=0
+        for anchor in $(ls "$TRUST_DIR"/*.pub 2>/dev/null | sort); do
+            [ -s "$anchor" ] || continue
+            echo "  $anchor"
+            FOUND_ANCHOR=1
+        done
+        [ "$FOUND_ANCHOR" -eq 1 ] || echo "  (none)"
+        ;;
+
     *)
-        echo "AWEOS Package Manager (awepkg) v2.1.0"
-        echo "Usage: awepkg {list|info|install|remove|keygen|sign|help} [args]"
+        echo "AWEOS Package Manager (awepkg) v2.2.0"
+        echo "Usage: awepkg {list|info|install|remove|keygen|sign|trust|help} [args]"
         echo ""
         echo "install requires a signed .awe package (manifest.meta + payload.tar.gz +"
-        echo "manifest.sig) and the trust anchor $TRUST_ANCHOR."
+        echo "manifest.sig) verifying against a provisioned trust anchor"
+        echo "($TRUST_ANCHOR or $TRUST_DIR/*.pub)."
         echo "keygen <dir>  generate an RSA-3072 signing keypair (private 0600, keep offline)"
         echo "sign <payload.tar.gz> <private.pem> <manifest.sig>  sign a payload for a .awe package"
+        echo "trust  list the provisioned trust anchors (key rotation / multiple publishers)"
         ;;
 esac
