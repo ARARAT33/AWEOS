@@ -790,3 +790,34 @@
 1. Read the exact-head Userland Validation result for this commit; confirm the extended signing suite (including Tier 4) passes in `make test-shell`.
 2. Open the latest image/boot run's failure summary and attribute the terminal fault to a kernel symbol.
 3. Then design the narrowly scoped boot fix with a regression test.
+
+
+## 2026-12-18 run — Repair red master: Tier 4 signing fixture packed the wrong .awe member names
+
+### Repository and CI state inspected
+- Primary branch head `1c6ef860` (Linux sync bot commit on top of 9778808). GitHub has no `main` ref; the default/primary branch is `master`, so per the standing main-only directive all work lands there.
+- CI is now partially readable from this environment via the public Actions HTML: on commit 9778808, **Validate AWEOS Userland run #976 FAILED** (1m 18s) and **AWEOS x86_64 Build, Image and Boot Tests run #1047 FAILED** (2m 42s). On the previous head 9713310, the image/boot run #1038 ran 17m 10s (well past the shell stage) before failing, so the shell suite was green there.
+- The fast userland failure appeared with the 2026-12-17 multi-anchor commit, so the new Tier 4 fixture was the prime suspect.
+
+### Root cause found by source inspection
+- `scripts/test-awepkg-signing.sh` Tier 4 packs the second fixture as `(cd "$tmp_root" && tar -czf "$pkg2" manifest2.meta payload.tar.gz manifest2.sig)`.
+- `awepkg install` hard-requires the archive members `manifest.meta`, `payload.tar.gz` and `manifest.sig` and dies with "Invalid .awe package: missing manifest.meta" otherwise.
+- In CI (openssl present, so Tier 3/4 run): the "package signed by an unprovisioned key is refused" case passes only by coincidence (missing-member die, not signature refusal), then "package installs against a trusted.d anchor" fails, `make test-shell` exits, and the image/QEMU stages are skipped. The Tier 3 fixtures pack the correct member names and were never affected.
+
+### Change (direct commit on the primary branch; no branches, PRs, force-pushes; no files under /linux touched)
+- `scripts/test-awepkg-signing.sh`: Tier 4 now stages the second fixture in `$tmp_root/pkg2-stage` and packs exactly `manifest.meta payload.tar.gz manifest.sig` from that directory. The unprovisioned-key case is now refused for the right reason (signature verification against provisioned anchors), and the trusted.d anchor install, anchor-removal revocation and garbage-anchor isolation cases exercise the real code paths. No production code changed.
+
+### Validation status
+- This connector-only environment has no real openssl/tar/gzip, and its restricted shell could not execute a stubbed end-to-end harness, so the fixed suite was NOT executed locally; it is exercised by the exact-head Userland Validation `make test-shell` step, which is the authoritative confirmation. No CI pass is claimed for this commit.
+- The failure mechanism is confirmed by direct source comparison: the archive member names are checked against the hardcoded expectations in `awepkg install` (manifest.meta / payload.tar.gz / manifest.sig).
+- No kernel build, ISO build, or QEMU boot was run. No boot success is claimed.
+
+### Remaining issues (unchanged)
+1. The x86_64 image/boot workflow remains red from previous runs; the terminal-fault attribution (`pc=0xffffffff8717c593`) must be read from a boot run's annotations before any boot-path change.
+2. Package repository/registry with remote revocation lists, AOSIN GUI/store integration, and payload sandboxing remain unimplemented.
+3. AYUI DRM/KMS backend, least-privilege session split, and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm the fixed Tier 4 passes in `make test-shell`.
+2. Open the latest image/boot run's failure summary and attribute the terminal fault to a kernel symbol.
+3. Then design the narrowly scoped boot fix with a regression test.

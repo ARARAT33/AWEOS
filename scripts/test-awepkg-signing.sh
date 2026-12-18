@@ -83,10 +83,18 @@ if command -v gzip >/dev/null 2>&1 && tar -tzf "$payload" >/dev/null 2>&1; then
     expect_pass "second keygen creates another keypair" sh "$awepkg" keygen "$keys2"
     sig2="$tmp_root/manifest2.sig"
     expect_pass "sign with the second key" sh "$awepkg" sign "$payload" "$keys2/awepkg-signing-private.pem" "$sig2"
-    meta2="$tmp_root/manifest2.meta"
-    printf 'PKG_NAME=hello2\nPKG_VER=1.0\nPKG_DESC=Second anchor fixture\nARCH=x86_64\n' > "$meta2"
+    # Stage the second package in its own directory so the .awe archive
+    # contains exactly the member names "awepkg install" requires
+    # (manifest.meta, payload.tar.gz, manifest.sig). Packing arbitrary
+    # member names here would make install die on "missing manifest.meta"
+    # and the unprovisioned-key case would be refused for the wrong reason.
+    stage2="$tmp_root/pkg2-stage"
+    mkdir -p "$stage2"
+    printf 'PKG_NAME=hello2\nPKG_VER=1.0\nPKG_DESC=Second anchor fixture\nARCH=x86_64\n' > "$stage2/manifest.meta"
+    cp "$payload" "$stage2/payload.tar.gz"
+    cp "$sig2" "$stage2/manifest.sig"
     pkg2="$tmp_root/hello2-1.0.awe"
-    (cd "$tmp_root" && tar -czf "$pkg2" manifest2.meta payload.tar.gz manifest2.sig) || { echo "FAIL: could not pack second .awe fixture" >&2; exit 1; }
+    (cd "$stage2" && tar -czf "$pkg2" manifest.meta payload.tar.gz manifest.sig) || { echo "FAIL: could not pack second .awe fixture" >&2; exit 1; }
 
     sysroot3="$tmp_root/sysroot3"
     mkdir -p "$sysroot3/etc/awepkg"
