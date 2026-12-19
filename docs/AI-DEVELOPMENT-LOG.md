@@ -821,3 +821,39 @@
 1. Read the exact-head Userland Validation result for this commit; confirm the fixed Tier 4 passes in `make test-shell`.
 2. Open the latest image/boot run's failure summary and attribute the terminal fault to a kernel symbol.
 3. Then design the narrowly scoped boot fix with a regression test.
+
+
+## 2026-12-19 run — AYUI headless Wayland fallback: the boot test could never see a ready compositor
+
+### Repository and CI state inspected
+- Primary branch head `5250073649` (Linux sync bot commit on top of f0fa898). The default/primary branch is `master`; per the standing main-only directive all work lands there.
+- CI read from the public Actions HTML: on f0fa898, **Validate AWEOS Userland run #977 PASSED** (3m 1s, confirming the 2026-12-18 Tier 4 fixture fix) and **AWEOS x86_64 Build, Image and Boot Tests run #1048 FAILED after 17m 20s**, i.e. well past the shell and image stages, at the boot stage.
+- Raw run logs and the REST API remain unreadable from this environment, so the fault was attributed by direct source inspection of the whole boot path instead of the run page.
+
+### Root cause found by source inspection
+- `scripts/run-qemu-tests.sh` only accepts a boot as successful when the serial log contains `AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1` (or `AYUI DESKTOP READY`).
+- `AWEUI/src/wayland.rs` implemented exactly one backend: smithay's windowed `winit` backend, initialized with `winit::init::<GlesRenderer>()?` and hard-failing with `?` otherwise.
+- The QEMU boot tests run with `-display none` and the guest has no X11 or Wayland host. `winit::init()` therefore cannot succeed there, `aweui` dies before printing any READY marker, and both BIOS and UEFI boot tests fail at the compositor-readiness gate no matter how healthy the kernel and rootfs are. This matches the long red image/boot history (runs #1038 and #1042 also burned 16-17 minutes before failing) and is the recorded open issue "AYUI DRM/KMS backend".
+- The separate terminal kernel fault (`pc=0xffffffff8717c593`) may still exist; this run does not claim it is fixed, and fault attribution from a run page remains a next-run priority.
+
+### Change (direct commit on the primary branch; no branches, PRs, force-pushes; no files under /linux touched)
+- `AWEUI/src/wayland.rs`: `run()` now attempts the windowed winit backend first and, when its init fails, falls back to a new `run_headless()` session instead of exiting. The headless session is a real AYUI compositor: it creates the Wayland Display, compositor/xdg_shell/shm/seat/data-device state, listens on a Wayland socket, accepts and dispatches real clients, sends frame callbacks and runs until the session state stops. It honestly reports `backend=headless first-frame=0`: it claims no frame rendering, and the windowed first-frame gate is unchanged.
+- `scripts/run-qemu-tests.sh`: the boot-readiness gate now accepts the explicit headless marker with a distinct SUCCESS message that states no host display existed and first-frame rendering remains gated on the windowed backend. Rootfs hand-off alone still fails, and the winit first-frame marker is still required for a windowed pass.
+- `scripts/test-qemu-boot-readiness.sh`: new regression tier — a headless-marker log passes with the headless SUCCESS message, while the rootfs-only log still fails with the hand-off-not-readiness message.
+- `README.md`: new "AYUI backend fallback" section documenting the real fallback behavior and the honest not-implemented status of the DRM/KMS backend.
+
+### Validation status
+- The runner/readiness shell changes are exercised by `make test-shell` (`bash -n` syntax loop plus the updated `test-qemu-boot-readiness.sh`) in the exact-head Userland Validation run; no local pass is claimed from this connector environment.
+- The Rust change compiles only in CI (`cargo check`/`cargo test --workspace`); no local cargo exists here, so no compile or boot pass is claimed for this commit.
+- No kernel build, ISO build, or QEMU boot was run locally. The next image/boot run is the authoritative test of the fallback path.
+
+### Remaining issues (updated)
+1. The terminal kernel fault (`pc=0xffffffff8717c593`) is still unattributed; the next boot run's annotations (now emitted by the fail-closed diagnostics) must be read before any boot-path kernel change.
+2. The AYUI DRM/KMS backend (direct display ownership on real hardware) remains unimplemented; the headless fallback is a stopgap for display-less environments, not a desktop renderer.
+3. Package repository/registry with remote revocation lists, AOSIN GUI/store integration, and payload sandboxing remain unimplemented.
+4. Least-privilege session split and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm the workspace (including the new fallback code) compiles and the updated readiness regression passes.
+2. Read the next image/boot run: confirm the compositor-readiness gate is now passed via the headless marker and read any remaining kernel-fault annotation.
+3. If a kernel fault is attributed, design the narrowly scoped boot fix with a regression test.

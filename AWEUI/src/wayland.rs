@@ -131,6 +131,20 @@ fn send_frames_surface_tree(surface: &wl_surface::WlSurface, time: u32) {
 }
 
 pub fn run(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>> {
+    // The windowed (winit) backend needs a host windowing stack (X11/Wayland).
+    // In the QEMU/CI boot tests, and on a bare console before the DRM/KMS
+    // backend exists, no such host exists, so the windowed init fails. AYUI
+    // must still come up as a real compositor there: fall back to a headless
+    // Wayland session instead of dying.
+    let windowed = winit::init::<GlesRenderer>();
+    let (mut backend, mut winit) = match windowed {
+        Ok(pair) => pair,
+        Err(err) => {
+            eprintln!("AYUI windowed (winit) backend unavailable: {err}");
+            eprintln!("AYUI is falling back to the headless Wayland session.");
+            return run_headless(ui);
+        }
+    };
     let mut display: Display<AyuiCompositor> = Display::new()?;
     let dh = display.handle();
 
@@ -149,7 +163,6 @@ pub fn run(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>>
         windows: Vec::new(),
     };
 
-    let (mut backend, mut winit) = winit::init::<GlesRenderer>()?;
     let listener = ListeningSocket::bind_auto("wayland", 1..32)?;
     let socket_name = listener.socket_name().and_then(|s| s.to_str()).unwrap_or("wayland-?");
     std::env::set_var("WAYLAND_DISPLAY", socket_name);
@@ -215,6 +228,60 @@ pub fn run(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>>
         if state.ui.lock().map(|ui| !ui.running).unwrap_or(true) { break; }
     }
 
+    Ok(())
+}
+
+
+// Headless fallback session: a real AYUI compositor process that serves
+// Wayland clients on its socket but renders no frames (no display device is
+// claimed). This keeps boot tests and display-less systems on a working
+// desktop process; first-frame readiness stays gated on the windowed backend
+// until the DRM/KMS backend is implemented.
+fn run_headless(ui: Arc<Mutex<AweuiState>>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut display: Display<AyuiCompositor> = Display::new()?;
+    let dh = display.handle();
+
+    let compositor_state = CompositorState::new::<AyuiCompositor>(&dh);
+    let shm_state = ShmState::new::<AyuiCompositor>(&dh, vec![]);
+    let mut seat_state = SeatState::new();
+    let seat = seat_state.new_wl_seat(&dh, "ayui");
+    let mut state = AyuiCompositor {
+        ui: Arc::clone(&ui),
+        compositor_state,
+        xdg_shell_state: XdgShellState::new::<AyuiCompositor>(&dh),
+        shm_state,
+        seat_state,
+        data_device_state: DataDeviceState::new::<AyuiCompositor>(&dh),
+        seat,
+        windows: Vec::new(),
+    };
+
+    let listener = ListeningSocket::bind_auto("wayland", 1..32)?;
+    let socket_name = listener.socket_name().and_then(|s| s.to_str()).unwrap_or("wayland-?");
+    std::env::set_var("WAYLAND_DISPLAY", socket_name);
+    std::env::set_var("XDG_SESSION_TYPE", "wayland");
+    std::env::set_var("XDG_CURRENT_DESKTOP", "AYUI");
+    println!("AYUI Wayland compositor listening on {socket_name} (headless)");
+    println!("AWEOS COMPOSITOR READY: session=ayui backend=headless first-frame=0");
+
+    let mut clients: Vec<Client> = Vec::new();
+    let mut frame_tick: u32 = 0;
+    loop {
+        while let Some(stream) = listener.accept()? {
+            let client = dh.insert_client(stream, Arc::new(ClientState::default()))?;
+            clients.push(client);
+        }
+        display.dispatch_clients(&mut state)?;
+        for surface in state.xdg_shell_state.toplevel_surfaces() {
+            send_frames_surface_tree(surface.wl_surface(), frame_tick);
+        }
+        display.flush_clients()?;
+        frame_tick = frame_tick.wrapping_add(1);
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        if state.ui.lock().map(|ui| !ui.running).unwrap_or(true) { break; }
+    }
+
+    println!("AYUI headless session exiting");
     Ok(())
 }
 

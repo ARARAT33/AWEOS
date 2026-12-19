@@ -56,6 +56,18 @@ grep -Fxq -- '-d' "$TEMP_ROOT/qemu-bios.args"
 grep -Fxq -- 'int,guest_errors,cpu_reset' "$TEMP_ROOT/qemu-bios.args"
 grep -Fq 'fake QEMU debug trace flags=int,guest_errors,cpu_reset' "$BUILD_DIR/qemu-bios-debug.log"
 
+# A headless AYUI session is a real compositor process serving Wayland
+# clients but renders no first frame; the boot test must accept it with an
+# explicit headless success message, never as a windowed first-frame pass.
+printf '%s\n' \
+    'AWEOS ROOTFS READY: mode=aweui' \
+    'AWEOS COMPOSITOR READY: session=ayui backend=headless first-frame=0' \
+    > "$TEMP_ROOT/headless-ready.log"
+PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/headless-ready.log" \
+    AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-headless.args" \
+    bash "$SCRIPT_DIR/run-qemu-tests.sh" "$BUILD_DIR" bios > "$TEMP_ROOT/headless-ready.out" 2>&1
+grep -Fq 'SUCCESS: AWEOS BIOS boot reached a running AYUI headless Wayland session' "$TEMP_ROOT/headless-ready.out"
+
 # A present OVMF image must run the UEFI path with the same readiness checks.
 printf x > "$TEMP_ROOT/OVMF.fd"
 AWEOS_OVMF_FIRMWARE="$TEMP_ROOT/OVMF.fd" \

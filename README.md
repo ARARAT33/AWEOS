@@ -10,6 +10,10 @@ The ISO is a live environment. Its Ubuntu root filesystem is mounted as the lowe
 
 AYUI/AWEUI is the primary AWEOS desktop session. GNOME is retained as the secondary compatibility/full-feature desktop.
 
+### AYUI backend fallback
+
+AYUI prefers the windowed winit backend, which needs a host windowing stack (X11/Wayland). Where no host display exists, for example in the QEMU/CI boot tests or on a bare console, AYUI now falls back to a real headless Wayland session: the compositor process starts, serves Wayland clients on its socket and reports `AWEOS COMPOSITOR READY: session=ayui backend=headless first-frame=0`. The headless session renders no first frame; first-frame readiness stays gated on the windowed backend, and the DRM/KMS backend that would give AYUI direct display ownership on real hardware is still unimplemented and tracked in `docs/AI-DEVELOPMENT-LOG.md`.
+
 ### Build profiles
 
 - Default: `AWEOS_DESKTOP=ayui make image`
