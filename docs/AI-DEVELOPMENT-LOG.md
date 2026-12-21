@@ -857,3 +857,35 @@
 1. Read the exact-head Userland Validation result for this commit; confirm the workspace (including the new fallback code) compiles and the updated readiness regression passes.
 2. Read the next image/boot run: confirm the compositor-readiness gate is now passed via the headless marker and read any remaining kernel-fault annotation.
 3. If a kernel fault is attributed, design the narrowly scoped boot fix with a regression test.
+
+
+## 2026-12-21 run — Boot-gate precedence regression: a panic or a crashed emulator can never be masked by a READY marker
+
+### Repository and CI state inspected
+- Primary branch head `39dcf871` (Linux sync bot commit on top of 9b6c8bd). The default/primary branch is `master`; per the standing main-only directive all work lands there.
+- CI read from the public Actions HTML: on 9b6c8bd, **Validate AWEOS Userland run #978 FAILED** (2m 1s) and **AWEOS x86_64 Build, Image and Boot Tests run #1049 FAILED** (2m 49s). Both failed far faster than the last full runs (Userland #977 passed in 3m 1s; image/boot #1048 burned 17m 20s), so both died in an early stage, before image creation or QEMU.
+- Raw run logs, step summaries and the REST API remain unreadable from this environment, and the commit checks page only exposes the later sync job, so the exact failing step of #978/#1049 could NOT be attributed this run. No fix for those failures is claimed.
+- The 2026-12-19 headless-fallback change was re-audited by direct source inspection instead: every API the new `run_headless()` code uses (Display::new, DisplayHandle::insert_client, dispatch_clients, flush_clients, toplevel_surfaces, send_frames_surface_tree) is already used by the pre-existing `run()` code that compiled green in run #977, and every message/grep pair between `run-qemu-tests.sh` and `test-qemu-boot-readiness.sh` matches literally. No compile or shell defect was found in that change by inspection.
+
+### Change (direct commit on the primary branch; no branches, PRs, force-pushes; no files under /linux touched)
+- `scripts/test-qemu-boot-readiness.sh`: two new fail-closed regression tiers that lock the boot gate's precedence rules:
+  1. a serial log containing BOTH the compositor READY marker AND a kernel panic must fail with the kernel/rootfs-failure message (a marker can never mask a panic, even if the checks are ever reordered);
+  2. a QEMU that exits abnormally (fixture exits 70) after printing both markers must fail with the exit-status message (a crashed or killed emulator is a failed boot even when its serial log looks ready).
+- No production code, runner behavior, or readiness semantics changed; the runner is only pinned by tests.
+
+### Validation status
+- The complete updated readiness suite was executed locally end-to-end against a fake QEMU: `PASS: QEMU boot validation requires compositor readiness and cannot skip UEFI firmware.`, exit 0, including the two new tiers and all pre-existing tiers.
+- Local limitation, recorded for honesty: this connector sandbox caps exec'd argv at roughly nine arguments and mangles the tail, so the suite could only be executed locally against an argv-reduced copy of the QEMU runner (the QEMU argument assertions were still exercised, and the runner's own argument construction is unchanged and covered by `test-qemu-runner-invocation.sh` and the argument checks in CI). The authoritative validation remains the exact-head Userland Validation `make test-shell` run for this commit; no CI pass is claimed yet.
+- No kernel build, ISO build, or QEMU boot was run. No boot success is claimed.
+
+### Remaining issues (unchanged)
+1. The exact failing steps of Userland run #978 and image/boot run #1049 remain unattributed (unreadable logs); this commit re-triggers CI on the primary branch, and its own run pages are the next read.
+2. The terminal kernel fault (`pc=0xffffffff8717c593`) is still unattributed.
+3. The AYUI DRM/KMS backend remains unimplemented; the headless fallback is a stopgap.
+4. Package repository/registry with remote revocation lists, AOSIN GUI/store integration, and payload sandboxing remain unimplemented.
+5. Least-privilege session split and the network platform remain open.
+
+### Next run priorities
+1. Read the exact-head Userland Validation result for this commit; confirm the extended readiness suite passes in `make test-shell`.
+2. If userland is green, read the image/boot run for this commit: confirm the shell stage passes and, if the boot stage fails, read the first-fault and terminal-fault annotations to attribute the kernel fault.
+3. Then design the narrowly scoped boot fix with a regression test.

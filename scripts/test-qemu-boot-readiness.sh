@@ -78,6 +78,40 @@ grep -Fq 'SUCCESS: AWEOS UEFI boot reached a running AYUI compositor.' "$TEMP_RO
 grep -Fxq -- "$BUILD_DIR/qemu-uefi-debug.log" "$TEMP_ROOT/qemu-uefi.args"
 test -s "$BUILD_DIR/qemu-uefi-debug.log"
 
+# A kernel panic must never be masked by a readiness marker: the panic check
+# must take precedence over any ROOTFS/COMPOSITOR marker in the same log.
+printf '%s\n' \
+    'AWEOS ROOTFS READY: mode=aweui' \
+    'AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1' \
+    'Kernel panic - not syncing: Attempted to kill init!' \
+    > "$TEMP_ROOT/panic-with-marker.log"
+if PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/panic-with-marker.log" \
+    AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-panic.args" \
+    bash "$SCRIPT_DIR/run-qemu-tests.sh" "$BUILD_DIR" bios > "$TEMP_ROOT/panic-with-marker.out" 2>&1; then
+    echo "ERROR: QEMU boot test accepted a kernel panic because a readiness marker was present." >&2
+    exit 1
+fi
+grep -Fq 'FAIL: kernel/root-filesystem failure detected' "$TEMP_ROOT/panic-with-marker.out"
+
+# A readiness marker must never compensate for an abnormal QEMU exit: a
+# crashed or killed emulator is a failed boot even if its log shows markers.
+cat > "$FAKE_BIN/qemu-crash" <<'CRASH'
+#!/bin/sh
+echo 'AWEOS ROOTFS READY: mode=aweui'
+echo 'AWEOS COMPOSITOR READY: session=ayui backend=winit first-frame=1'
+exit 70
+CRASH
+chmod 0755 "$FAKE_BIN/qemu-crash"
+sed 's#qemu-system-x86_64#qemu-crash#' "$SCRIPT_DIR/run-qemu-tests.sh" > "$TEMP_ROOT/run-qemu-crash.sh"
+if AWEOS_OVMF_FIRMWARE="$TEMP_ROOT/OVMF.fd" \
+    PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/crash-with-marker.log" \
+    AWEOS_QEMU_ARGS_LOG="$TEMP_ROOT/qemu-crash.args" \
+    bash "$TEMP_ROOT/run-qemu-crash.sh" "$BUILD_DIR" bios > "$TEMP_ROOT/crash-with-marker.out" 2>&1; then
+    echo "ERROR: QEMU boot test accepted an abnormal emulator exit because a readiness marker was present." >&2
+    exit 1
+fi
+grep -Fq 'FAIL: QEMU exited with status 70 during BIOS boot.' "$TEMP_ROOT/crash-with-marker.out"
+
 # Missing OVMF must be a hard failure, never a silently skipped UEFI test.
 if AWEOS_OVMF_FIRMWARE="$TEMP_ROOT/missing-ovmf.fd" \
     PATH="$FAKE_BIN:$PATH" AWEOS_QEMU_FAKE_LOG="$TEMP_ROOT/compositor-ready.log" \
