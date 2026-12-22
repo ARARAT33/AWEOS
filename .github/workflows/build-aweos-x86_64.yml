@@ -1,4 +1,4 @@
-name: AWEOS x86_64 Build, Image and Boot Tests
+successfully downloaded text file (SHA: 273161c48602e57d8e11b31e38dbca3b3fea0d24)name: AWEOS x86_64 Build, Image and Boot Tests
 
 on:
   workflow_dispatch:
@@ -101,7 +101,12 @@ jobs:
         run: |
           echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-cargo-test.log ]; then
-            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result: FAILED' build-cargo-test.log | tail -n 40 | cut -c1-400 >> "$GITHUB_STEP_SUMMARY" || true
+            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result: FAILED|failed to|error: ' build-cargo-test.log | tail -n 40 | cut -c1-400 > /tmp/aweos-cargo-errors.txt
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              echo "::error::$line"
+              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            done < /tmp/aweos-cargo-errors.txt
             tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
