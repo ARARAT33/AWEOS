@@ -110,6 +110,7 @@ test-shell:
 	@bash ./scripts/test-qemu-boot-readiness.sh
 	@bash ./scripts/test-kernel-config-requirements.sh
 	@bash ./scripts/test-docs-build-contract.sh
+	@bash ./scripts/test-ci-diagnostics.sh
 
 test-qemu: iso
 	# The runner is tracked without the executable bit; invoke it through Bash.

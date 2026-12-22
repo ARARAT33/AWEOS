@@ -63,6 +63,9 @@ jobs:
           echo '## make test-shell failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-test-shell.log ]; then
             tail -n 80 build-test-shell.log >> "$GITHUB_STEP_SUMMARY"
+            grep -nE 'ERROR:|FAILED|not found|failed' build-test-shell.log | tail -n 20 | cut -c1-400 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done || true
           else
             echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -78,22 +81,33 @@ jobs:
       - name: Run Rust workspace tests
         run: |
           set -o pipefail
-          cargo test --workspace 2>&1 | tee build-cargo-test.log
+          cargo test --workspace --no-fail-fast 2>&1 | tee build-cargo-test.log
 
       - name: Publish cargo-test failure diagnostics
         if: failure()
         run: |
           echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-cargo-test.log ]; then
-            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result: FAILED' build-cargo-test.log | tail -n 40 | cut -c1-400 > /tmp/aweos-cargo-errors.txt
+            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result:|could not compile|warning: unused|abort' build-cargo-test.log | tail -n 40 | cut -c1-400 > /tmp/aweos-cargo-errors.txt || true
+            tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
+            emitted=0
             while IFS= read -r line; do
               [ -n "$line" ] || continue
               echo "::error::$line"
-              echo "$line" >> "$GITHUB_STEP_SUMMARY"
+              emitted=$((emitted + 1))
             done < /tmp/aweos-cargo-errors.txt
-            tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
+            # Fail-closed observability: a cargo failure must never stay anonymous.
+            # If no line matched the known error forms, annotate the raw log tail
+            # so the run page still names the concrete failure.
+            if [ "$emitted" = 0 ]; then
+              tail -n 15 build-cargo-test.log | cut -c1-400 | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done || true
+              echo '::error::cargo test failed but produced no known error-form lines; the run-page annotations above are the raw log tail. Read the job step summary for the full log.'
+            fi
           else
             echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::cargo test failed and build-cargo-test.log was not created (failure happened before tee).'
           fi
 
       - name: Build all Rust userland binaries

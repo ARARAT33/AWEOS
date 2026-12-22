@@ -889,3 +889,62 @@
 1. Read the exact-head Userland Validation result for this commit; confirm the extended readiness suite passes in `make test-shell`.
 2. If userland is green, read the image/boot run for this commit: confirm the shell stage passes and, if the boot stage fails, read the first-fault and terminal-fault annotations to attribute the kernel fault.
 3. Then design the narrowly scoped boot fix with a regression test.
+
+
+## 2026-12-22 — CI red-state attribution: fail-closed cargo failure diagnostics
+
+### Session audit (start state)
+- master head: 47bf92a (fix(ci): repair workflow files corrupted by a
+  download-receipt preamble).
+- Public CI on 47bf92a: Validate AWEOS Userland #983 FAILED (2m 17s);
+  AWEOS x86_64 Build, Image and Boot Tests #1053 FAILED (3m 5s).
+- The commit checks page exposed the missing attribution for the first
+  time: the failing step in both pipelines is the Rust workspace test,
+  `Process completed with exit code 101` (cargo compile/test failure).
+  No cargo error lines were annotated, so the concrete failure is still
+  unnamed.
+
+### Diagnosis performed
+- Read both workflow files end to end. The existing cargo diagnostics
+  publish step greps only known error forms; run #983/#1053 produced a
+  generic exit-code annotation with no matched lines, which means the
+  log tail was never emitted to the run page when nothing matched.
+- Reviewed the commit window since the last green run (#977, f0fa898,
+  2026-12-18): the only product Rust change is AWEUI/src/wayland.rs
+  headless Wayland fallback (9b6c8bd). Static review of the headless
+  block (Display/SeatState/XdgShellState wiring, bind_auto, frame
+  callbacks) found no obvious compile defect by inspection; no local
+  Rust toolchain exists in this environment, so this remains review,
+  not proof.
+- Executed the workflow diagnostics blocks' shell logic mentally against
+  the pipeline semantics (pipefail + tee, grep pipeline exit codes) to
+  confirm the anonymous-failure gap is structural, not data-dependent.
+
+### Changes (commit series on master)
+1. ci(userland), ci(image): the Rust workspace test step now runs
+   `cargo test --workspace --no-fail-fast` and the cargo failure
+   diagnostics are fail-closed: known error forms are annotated as
+   before, and when nothing matches, the raw log tail is annotated on
+   the run page plus an explicit anonymous-failure error annotation.
+   The shell-test failure diagnostics now also emit matched
+   ERROR/FAILED lines as run-page annotations.
+2. test(ci): new scripts/test-ci-diagnostics.sh regression (wired into
+   make test-shell) asserting both workflows keep the --no-fail-fast +
+   tee contract, the fail-closed anonymous-failure annotation and are
+   free of download-receipt metadata.
+
+No product, boot, kernel or runner behavior changed. No files under
+/linux were touched. The red state stays red by design; the next CI run
+must name the concrete cargo failure via annotations.
+
+### Environment limits (honest)
+- No Rust toolchain, gcc or make in this environment; local cargo
+  reproduction was not possible. Exact-head CI results remain the
+  authority.
+
+### Next priorities
+1. Read the annotations from the next run of both hardened workflows;
+   fix the attributed cargo failure (compile error or failing test).
+2. Then return to the standing priorities: AYUI DRM/KMS backend on real
+   hardware, and the terminal boot fault attribution once a run again
+   reaches the boot-test step.
