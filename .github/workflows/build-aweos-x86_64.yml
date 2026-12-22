@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: 273161c48602e57d8e11b31e38dbca3b3fea0d24)name: AWEOS x86_64 Build, Image and Boot Tests
+name: AWEOS x86_64 Build, Image and Boot Tests
 
 on:
   workflow_dispatch:

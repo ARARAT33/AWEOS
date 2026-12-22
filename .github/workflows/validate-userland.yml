@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: bac2efed7a83a413e3cb895505a3b745f27d606e)name: Validate AWEOS Userland
+name: Validate AWEOS Userland
 
 on:
   workflow_dispatch:
