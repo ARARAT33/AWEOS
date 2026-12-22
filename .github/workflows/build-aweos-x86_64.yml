@@ -44,36 +44,83 @@ jobs:
       - name: Install build dependencies
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential bc bison flex libssl-dev libelf-dev libinput-dev libxkbcommon-dev cpio gzip xz-utils \
-            curl xorriso qemu-system-x86 ovmf busybox-static util-linux e2fsprogs \
-            parted netcat-openbsd pkg-config git patch autoconf automake libtool nasm mtools lld \
-            llvm debootstrap rsync
+          # Repeated early failures at a consistent ~2m50s across unrelated
+          # commits (runs #1036-#1050) point at the setup phase, not product
+          # code. Retry the package installation fail-closed so transient
+          # apt/runner-network flakes do not mask real regressions.
+          apt_ok=0
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y \
+              build-essential bc bison flex libssl-dev libelf-dev libinput-dev libxkbcommon-dev cpio gzip xz-utils \
+              curl xorriso qemu-system-x86 ovmf busybox-static util-linux e2fsprogs \
+              parted netcat-openbsd pkg-config git patch autoconf automake libtool nasm mtools lld \
+              llvm debootstrap rsync; then
+              apt_ok=1
+              break
+            fi
+            echo "WARN: apt-get attempt ${attempt} failed; retrying in 20s" >&2
+            sleep 20
+          done
+          [ "${apt_ok}" = 1 ] || { echo "ERROR: apt-get failed after 3 attempts." >&2; exit 1; }
 
       - name: Build Limine host utility
         run: |
           set -euo pipefail
-          rm -rf /tmp/limine
-          git clone --depth 1 --branch v12.6.1 https://github.com/Limine-Bootloader/Limine.git /tmp/limine
-          cd /tmp/limine
-          ./bootstrap
-          OBJDUMP_FOR_TARGET=objdump \
-            LD_FOR_TARGET=ld \
-            OBJCOPY_FOR_TARGET=objcopy \
-            ./configure --enable-bios --enable-uefi-x86-64
-          make -j"$(nproc)"
-          test -x bin/limine
-          sudo install -m 0755 bin/limine /usr/local/bin/limine
+          limine_ok=0
+          for attempt in 1 2 3; do
+            if rm -rf /tmp/limine \
+              && git clone --depth 1 --branch v12.6.1 https://github.com/Limine-Bootloader/Limine.git /tmp/limine \
+              && cd /tmp/limine \
+              && ./bootstrap \
+              && OBJDUMP_FOR_TARGET=objdump \
+                 LD_FOR_TARGET=ld \
+                 OBJCOPY_FOR_TARGET=objcopy \
+                 ./configure --enable-bios --enable-uefi-x86-64 \
+              && make -j"$(nproc)" \
+              && test -x bin/limine; then
+              limine_ok=1
+              break
+            fi
+            cd "$GITHUB_WORKSPACE"
+            echo "WARN: Limine host utility build attempt ${attempt} failed; retrying in 20s" >&2
+            sleep 20
+          done
+          [ "${limine_ok}" = 1 ] || { echo "ERROR: Limine host utility build failed after 3 attempts." >&2; exit 1; }
+          sudo install -m 0755 /tmp/limine/bin/limine /usr/local/bin/limine
 
       - name: Verify /linux is untouched
         run: ./scripts/verify-linux-readonly.sh
 
       - name: Test Rust workspace
-        run: cargo test --workspace
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee build-cargo-test.log
+
+      - name: Publish cargo-test failure diagnostics
+        if: failure()
+        run: |
+          echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-cargo-test.log ]; then
+            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result: FAILED' build-cargo-test.log | tail -n 40 | cut -c1-400 >> "$GITHUB_STEP_SUMMARY" || true
+            tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Run shell and rootfs regression tests
-        run: make test-shell
+        run: |
+          set -o pipefail
+          make test-shell 2>&1 | tee build-test-shell.log
+
+      - name: Publish shell-test failure diagnostics
+        if: failure()
+        run: |
+          echo '## make test-shell failure tail' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-test-shell.log ]; then
+            tail -n 80 build-test-shell.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build AWEOS images
         run: |
@@ -160,6 +207,5 @@ jobs:
             build/AWEOS-x86_64.iso
             build/AWEOS-x86_64-disk.img
             build/rootfs.img
-            build/aweos-initramfs.cpio.gz
-            build/linux-x86_64/arch/x86/boot/bzImage
             build/aweos-sha256sums.txt
+          if-no-files-found: ignore
