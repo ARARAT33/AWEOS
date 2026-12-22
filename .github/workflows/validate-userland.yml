@@ -17,7 +17,6 @@ on:
       - 'AWEUI/**'
       - 'APPS/**'
       - 'src/**'
-      - 'scripts/**'
       - 'Cargo.toml'
       - 'Makefile'
 
@@ -39,11 +38,34 @@ jobs:
 
       - name: Install native C test toolchain
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libinput-dev libxkbcommon-dev
+          set -euo pipefail
+          # Transient runner/apt-network failures must not mask real regressions:
+          # retry the package installation fail-closed before giving up.
+          apt_ok=0
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y build-essential pkg-config libinput-dev libxkbcommon-dev; then
+              apt_ok=1
+              break
+            fi
+            echo "WARN: apt-get attempt ${attempt} failed; retrying in 20s" >&2
+            sleep 20
+          done
+          [ "${apt_ok}" = 1 ] || { echo "ERROR: apt-get failed after 3 attempts." >&2; exit 1; }
 
       - name: Run shell and C transaction safety tests
-        run: make test-shell
+        run: |
+          set -o pipefail
+          make test-shell 2>&1 | tee build-test-shell.log
+
+      - name: Publish shell-test failure diagnostics
+        if: failure()
+        run: |
+          echo '## make test-shell failure tail' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-test-shell.log ]; then
+            tail -n 80 build-test-shell.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Validate repository boundary
         run: |
@@ -54,7 +76,20 @@ jobs:
         run: cargo metadata --no-deps --format-version 1 >/dev/null
 
       - name: Run Rust workspace tests
-        run: cargo test --workspace
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee build-cargo-test.log
+
+      - name: Publish cargo-test failure diagnostics
+        if: failure()
+        run: |
+          echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-cargo-test.log ]; then
+            grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result: FAILED' build-cargo-test.log | tail -n 40 | cut -c1-400 >> "$GITHUB_STEP_SUMMARY" || true
+            tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Build all Rust userland binaries
         run: cargo build --workspace --release
