@@ -948,3 +948,53 @@ must name the concrete cargo failure via annotations.
 2. Then return to the standing priorities: AYUI DRM/KMS backend on real
    hardware, and the terminal boot fault attribution once a run again
    reaches the boot-test step.
+
+## 2026-12-23 run - cargo failure tail mirrored to a public commit comment (login-free observability)
+
+### Session audit (start state)
+- Primary branch head: 0bc1f5fd (Linux sync bot on top of 41cea19). No main ref
+  exists; master remains the primary branch treated as "main".
+- Public CI on 41cea19: Validate AWEOS Userland #984 FAILED (2m 10s); the
+  image/boot pipeline is red at the same cargo step. cargo test --workspace
+  exits 101 with zero #[test] items in the whole workspace (code search:
+  0 results), so the failure is a compile/dependency-resolution error, not a
+  failing test. All workspace member manifests exist; edition is 2021.
+- The commit checks page is still unreadable without an authenticated
+  session: it renders only the sync job with truncated steps, and the
+  actions API is blocked to unauthenticated tooling here, so the concrete
+  cargo error line of #984 remains unnamed.
+
+### Diagnosis performed
+- Re-read both workflow files end to end: the fail-closed annotation chain
+  (--no-fail-fast + tee, known error forms, raw-tail fallback) is intact,
+  but every output channel it uses (run page annotations, step summary)
+  requires sign-in to read from this environment.
+- Static re-review of the only product Rust change since the last green run
+  (9b6c8bd headless Wayland fallback in AWEUI/src/wayland.rs) found no
+  compile defect by inspection: every API used already compiles green in
+  run(), and the file ends with the same delegate macro set. No local Rust
+  toolchain exists here, so this stays review, not proof.
+
+### Change (direct commit on master; no branches, PRs, force-pushes; no files under /linux touched)
+- validate-userland.yml and build-aweos-x86_64.yml: the cargo-test failure
+  diagnostics step now also mirrors the log tail into a public commit
+  comment on the pushed SHA via gh api with contents: write at step scope.
+  Commit comments are readable on the public commit page without any
+  authenticated session, which closes the last unreadable channel for the
+  red-state attribution. Mirroring is non-fatal (a ::warning:: is emitted
+  if the API call fails).
+- scripts/test-ci-diagnostics.sh: two new contract assertions pin the
+  commit-comment mirror and its contents: write scope in both workflows.
+
+### Validation status
+- make test-shell (including the extended test-ci-diagnostics.sh) is
+  exercised by the next exact-head Userland Validation run; no local pass
+  is claimed from this connector environment.
+- The next cargo failure on either pipeline must appear as a commit
+  comment on its SHA; that comment is the authoritative statement of the
+  concrete compile/dependency error.
+
+### Next priorities
+1. Read the next cargo failure commit comment and fix the attributed error.
+2. Then return to the standing priorities: terminal boot fault attribution,
+   AYUI DRM/KMS backend, AOSIN registry, least-privilege session split.

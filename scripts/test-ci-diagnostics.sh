@@ -6,6 +6,9 @@
 #    form matches, the raw log tail is annotated on the run page, so a red
 #    cargo step can never stay anonymous.
 # 3. Workflow files must never contain downloaded-file receipt metadata.
+# 4. The cargo failure tail must be mirrored into a public commit comment on
+#    the pushed SHA, so the concrete failure is readable without any
+#    authenticated session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,6 +23,10 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
   if grep -q 'successfully downloaded text file' "$wf"; then
     fail "$wf: downloaded-file receipt metadata committed as source text"
   fi
+  grep -q -F 'repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments' "$wf" \
+    || fail "$wf: cargo failure tail is not mirrored to a public commit comment"
+  grep -q 'contents: write' "$wf" \
+    || fail "$wf: cargo diagnostics step lacks contents: write for commit comments"
 done
 
 echo "test-ci-diagnostics: OK"

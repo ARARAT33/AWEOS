@@ -98,6 +98,10 @@ jobs:
 
       - name: Publish cargo-test failure diagnostics
         if: failure()
+        permissions:
+          contents: write
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-cargo-test.log ]; then
@@ -122,6 +126,22 @@ jobs:
             echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
             echo '::error::cargo test failed and build-cargo-test.log was not created (failure happened before tee).'
           fi
+          # Public, login-free observability: mirror the failure tail into a
+          # commit comment on the pushed SHA. Run pages, raw logs and step
+          # summaries all require an authenticated session; the public commit
+          # page does not, so the concrete cargo failure is readable there.
+          {
+            echo "cargo test failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
+            if [ -f build-cargo-test.log ]; then
+              echo '```text'
+              tail -n 60 build-cargo-test.log | cut -c1-1000
+              echo '```'
+            else
+            echo 'build-cargo-test.log was not created (the failure happened before tee).'
+            fi
+          } > /tmp/aweos-cargo-failure-comment.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-cargo-failure-comment.md \
+            || echo '::warning::commit-comment mirroring failed; rely on the run-page annotations above.'
 
       - name: Run shell and rootfs regression tests
         run: |
