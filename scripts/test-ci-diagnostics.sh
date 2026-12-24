@@ -25,6 +25,8 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
   fi
   grep -q -F 'repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments' "$wf" \
     || fail "$wf: cargo failure tail is not mirrored to a public commit comment"
+  grep -q -F 'make test-shell failed on ${GITHUB_SHA}' "$wf" \
+    || fail "$wf: shell-test failure tail is not mirrored to a public commit comment"
   grep -q 'contents: write' "$wf" \
     || fail "$wf: cargo diagnostics step lacks contents: write for commit comments"
 done

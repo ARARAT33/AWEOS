@@ -150,6 +150,10 @@ jobs:
 
       - name: Publish shell-test failure diagnostics
         if: failure()
+        permissions:
+          contents: write
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo '## make test-shell failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-test-shell.log ]; then
@@ -160,6 +164,21 @@ jobs:
           else
             echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
           fi
+          # Same public, login-free observability as the cargo path: mirror the
+          # failure tail into a commit comment on the pushed SHA, so a red shell
+          # suite is readable without any authenticated session.
+          {
+            echo "make test-shell failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
+            if [ -f build-test-shell.log ]; then
+              echo '```text'
+              tail -n 60 build-test-shell.log | cut -c1-1000
+              echo '```'
+            else
+              echo 'build-test-shell.log was not created (the failure happened before tee).'
+            fi
+          } > /tmp/aweos-shell-failure-comment.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-shell-failure-comment.md \
+            || echo '::warning::commit-comment mirroring failed; rely on the run-page annotations above.'
 
       - name: Build AWEOS images
         run: |

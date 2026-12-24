@@ -998,3 +998,52 @@ must name the concrete cargo failure via annotations.
 1. Read the next cargo failure commit comment and fix the attributed error.
 2. Then return to the standing priorities: terminal boot fault attribution,
    AYUI DRM/KMS backend, AOSIN registry, least-privilege session split.
+
+
+## 2026-12-24 run - shell-test failure mirroring; red-state attribution audit
+
+### Session audit (start state)
+- Primary branch head: da781d7f (Linux sync bot on top of f8f47a3). No main ref
+  exists; master remains the primary branch treated as "main".
+- The cargo failure commit-comment mirror (f8f47a3) has never executed: the
+  commit /checks page for f8f47a3 lists only the scheduled sync-linux-only run,
+  no Validate AWEOS Userland run ever ran on that SHA, and the commit has
+  0 comments. The concrete red cargo failure therefore remains unnamed.
+- CI red window re-derived from the commit history: the last green userland run
+  was #977 on f0fa898 (2026-12-18, shell-only fix). The only product Rust delta
+  between f0fa898 and the red start (9b6c8bd) is AWEUI/src/wayland.rs, but a
+  compile error there cannot surface in the observed ~20 s of cargo time: the
+  smithay/wayland dependency tree needs minutes to compile on a cold runner
+  (no cargo cache in the workflows). The fast, anonymous exit-101 therefore
+  points at a pre-compile cargo failure (workspace/dependency resolution,
+  toolchain or registry-level), which the tee'd log will name once a mirror is
+  actually read. This is inference from public evidence, not a claim.
+- All 13 workspace member manifests exist and parse on inspection; the
+  repository carries no Cargo.lock, so dependency resolution is fresh on every
+  run and runner-environment drift cannot be excluded.
+
+### Change (direct commit on master; no branches, PRs, force-pushes; no files under /linux touched)
+1. validate-userland.yml and build-aweos-x86_64.yml: the "Publish shell-test
+   failure diagnostics" steps now mirror the make test-shell failure tail into
+   a public commit comment on the pushed SHA, exactly like the cargo path
+   (contents: write at step scope, non-fatal on API failure). Previously a red
+   shell suite was readable only through login-gated run pages.
+2. scripts/test-ci-diagnostics.sh: new contract assertion pinning the shell
+   mirror in both workflows.
+3. This commit touches scripts/** and both workflow files, so it re-triggers
+   Validate AWEOS Userland and the image/boot pipeline on an exact head that
+   carries the cargo mirror: the next red cargo failure must appear as a commit
+   comment on this SHA, naming the concrete error for the next session.
+
+### Validation status
+- make test-shell (including the extended test-ci-diagnostics.sh contract) is
+  exercised by the exact-head userland run; no local pass is claimed (no Rust
+  toolchain or shell harness in this environment).
+- If the userland run is green, the long-standing red state is resolved and the
+  next priorities apply directly.
+
+### Next priorities
+1. Read this SHA's commit comments: the cargo failure tail (or green state).
+2. Fix the attributed cargo error; if green, return to the standing priorities:
+   terminal boot fault attribution, AYUI DRM/KMS backend, AOSIN registry,
+   least-privilege session split.
