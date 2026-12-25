@@ -36,10 +36,16 @@ jobs:
       - name: Checkout AWEOS
         uses: actions/checkout@v5
 
+      - name: Ledger (checkout ok)
+        run: echo "ok: checkout" >> build-step-status.log
+
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+
+      - name: Ledger (rust toolchain ok)
+        run: echo "ok: rust-toolchain" >> build-step-status.log
 
       - name: Install build dependencies
         run: |
@@ -62,6 +68,7 @@ jobs:
             sleep 20
           done
           [ "${apt_ok}" = 1 ] || { echo "ERROR: apt-get failed after 3 attempts." >&2; exit 1; }
+          echo "ok: apt-setup" >> build-step-status.log
 
       - name: Build Limine host utility
         run: |
@@ -87,14 +94,18 @@ jobs:
           done
           [ "${limine_ok}" = 1 ] || { echo "ERROR: Limine host utility build failed after 3 attempts." >&2; exit 1; }
           sudo install -m 0755 /tmp/limine/bin/limine /usr/local/bin/limine
+          echo "ok: limine" >> build-step-status.log
 
       - name: Verify /linux is untouched
-        run: ./scripts/verify-linux-readonly.sh
+        run: |
+          ./scripts/verify-linux-readonly.sh
+          echo "ok: linux-readonly" >> build-step-status.log
 
       - name: Test Rust workspace
         run: |
           set -o pipefail
           cargo test --workspace --no-fail-fast 2>&1 | tee build-cargo-test.log
+          echo "ok: cargo-test" >> build-step-status.log
 
       - name: Publish cargo-test failure diagnostics
         if: failure()
@@ -103,6 +114,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "FAILED: cargo-test" >> build-step-status.log || true
           echo '## cargo test failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-cargo-test.log ]; then
             grep -nE '^error(\[[^]]*\])?:|^error:|panicked at|FAILED|test result:|could not compile|warning: unused|abort' build-cargo-test.log | tail -n 40 | cut -c1-400 > /tmp/aweos-cargo-errors.txt || true
@@ -114,8 +126,6 @@ jobs:
               emitted=$((emitted + 1))
             done < /tmp/aweos-cargo-errors.txt
             # Fail-closed observability: a cargo failure must never stay anonymous.
-            # If no line matched the known error forms, annotate the raw log tail
-            # so the run page still names the concrete failure.
             if [ "$emitted" = 0 ]; then
               tail -n 15 build-cargo-test.log | cut -c1-400 | while IFS= read -r line; do
                 [ -n "$line" ] && echo "::error::$line"
@@ -126,10 +136,6 @@ jobs:
             echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
             echo '::error::cargo test failed and build-cargo-test.log was not created (failure happened before tee).'
           fi
-          # Public, login-free observability: mirror the failure tail into a
-          # commit comment on the pushed SHA. Run pages, raw logs and step
-          # summaries all require an authenticated session; the public commit
-          # page does not, so the concrete cargo failure is readable there.
           {
             echo "cargo test failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
             if [ -f build-cargo-test.log ]; then
@@ -137,7 +143,7 @@ jobs:
               tail -n 60 build-cargo-test.log | cut -c1-1000
               echo '```'
             else
-            echo 'build-cargo-test.log was not created (the failure happened before tee).'
+              echo 'build-cargo-test.log was not created (the failure happened before tee).'
             fi
           } > /tmp/aweos-cargo-failure-comment.md
           gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-cargo-failure-comment.md \
@@ -147,6 +153,7 @@ jobs:
         run: |
           set -o pipefail
           make test-shell 2>&1 | tee build-test-shell.log
+          echo "ok: shell-tests" >> build-step-status.log
 
       - name: Publish shell-test failure diagnostics
         if: failure()
@@ -155,6 +162,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "FAILED: shell-tests" >> build-step-status.log || true
           echo '## make test-shell failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-test-shell.log ]; then
             tail -n 80 build-test-shell.log >> "$GITHUB_STEP_SUMMARY"
@@ -164,9 +172,6 @@ jobs:
           else
             echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
           fi
-          # Same public, login-free observability as the cargo path: mirror the
-          # failure tail into a commit comment on the pushed SHA, so a red shell
-          # suite is readable without any authenticated session.
           {
             echo "make test-shell failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
             if [ -f build-test-shell.log ]; then
@@ -184,15 +189,15 @@ jobs:
         run: |
           set -o pipefail
           AWEOS_LIMINE_CONFIG=Bootloader/x86_64/limine-ci.conf make image 2>&1 | tee build-make-image.log
+          echo "ok: make-image" >> build-step-status.log
 
       - name: Publish make-image failure diagnostics
         if: failure()
         run: |
+          echo "FAILED: make-image" >> build-step-status.log || true
           echo '## make image failure tail' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build-make-image.log ]; then
             tail -n 300 build-make-image.log >> "$GITHUB_STEP_SUMMARY"
-            # Emit the concrete failing output as run-page error annotations so the
-            # failure is readable without an authenticated log session.
             grep -nE 'ERROR:|Error [0-9]+|FAILURE|No such file|Permission denied|not found' build-make-image.log | tail -n 8 | cut -c1-400 > /tmp/aweos-errors.txt
             while IFS= read -r line; do
               [ -n "$line" ] || continue
@@ -203,14 +208,19 @@ jobs:
           fi
 
       - name: Verify /linux after build
-        run: ./scripts/verify-linux-readonly.sh
+        run: |
+          ./scripts/verify-linux-readonly.sh
+          echo "ok: linux-readonly-after-build" >> build-step-status.log
 
       - name: Boot-test BIOS and UEFI ISO
-        run: make test-qemu
+        run: |
+          make test-qemu
+          echo "ok: qemu-boot-tests" >> build-step-status.log
 
       - name: Publish QEMU boot failure diagnostics
         if: failure()
         run: |
+          echo "FAILED: qemu-boot-tests" >> build-step-status.log || true
           set -euo pipefail
           for mode in bios uefi; do
             logfile="build/qemu-$mode.log"
@@ -235,6 +245,7 @@ jobs:
         with:
           name: aweos-build-and-boot-diagnostics
           path: |
+            build-step-status.log
             build-make-image.log
             build/qemu-bios.log
             build/qemu-uefi.log
@@ -243,7 +254,9 @@ jobs:
           if-no-files-found: ignore
 
       - name: Verify /linux after QEMU tests
-        run: ./scripts/verify-linux-readonly.sh
+        run: |
+          ./scripts/verify-linux-readonly.sh
+          echo "ok: linux-readonly-after-qemu" >> build-step-status.log
 
       - name: Verify release artifacts
         run: |
@@ -256,6 +269,7 @@ jobs:
             build/linux-x86_64/arch/x86/boot/bzImage \
             > build/aweos-sha256sums.txt
           test -s build/aweos-sha256sums.txt
+          echo "ok: verify-artifacts" >> build-step-status.log
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -267,3 +281,48 @@ jobs:
             build/rootfs.img
             build/aweos-sha256sums.txt
           if-no-files-found: ignore
+
+      - name: Publish failure attribution (catch-all)
+        if: failure()
+        permissions:
+          contents: write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Fail-closed catch-all attribution: a failure in ANY step (checkout,
+          # toolchain, apt, limine, tests, image build, QEMU) must leave a
+          # public trace on the commit page naming the furthest-completed step,
+          # even when a per-step diagnostics step cannot run or its mirror fails.
+          if [ -f build-step-status.log ]; then
+            { echo '## Step ledger'; tail -n 40 build-step-status.log; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Step ledger' >> "$GITHUB_STEP_SUMMARY"
+            echo '(no ledger written: the failure happened before checkout or in the first setup steps)' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "AWEOS CI failure attribution for ${GITHUB_SHA} (workflow ${GITHUB_WORKFLOW}, run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo ''
+            echo 'The last ok: line is the furthest completed step; the failure occurred in the step after it.'
+            echo ''
+            echo '### Step ledger'
+            echo ''
+            echo '```text'
+            if [ -f build-step-status.log ]; then
+              tail -n 40 build-step-status.log
+            else
+              echo '(no ledger written: the failure happened before checkout or in the first setup steps)'
+            fi
+            echo '```'
+            echo ''
+            echo '### Step summary tail'
+            echo ''
+            echo '```text'
+            if [ -s "$GITHUB_STEP_SUMMARY" ]; then
+              tail -n 60 "$GITHUB_STEP_SUMMARY"
+            else
+              echo '(no step summary content)'
+            fi
+            echo '```'
+          } > /tmp/aweos-attribution.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-attribution.md \
+            || { echo '::warning::attribution commit-comment failed; emitting inline instead.'; tail -n 40 /tmp/aweos-attribution.md | cut -c1-400 | while IFS= read -r l; do [ -n "$l" ] && echo "::error::$l"; done || true; }

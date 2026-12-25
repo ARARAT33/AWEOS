@@ -6,9 +6,13 @@
 #    form matches, the raw log tail is annotated on the run page, so a red
 #    cargo step can never stay anonymous.
 # 3. Workflow files must never contain downloaded-file receipt metadata.
-# 4. The cargo failure tail must be mirrored into a public commit comment on
-#    the pushed SHA, so the concrete failure is readable without any
-#    authenticated session.
+# 4. The cargo and shell-test failure tails must be mirrored into public
+#    commit comments on the pushed SHA, so the concrete failure is readable
+#    without any authenticated session.
+# 5. Every critical step appends to a step-status ledger, and a catch-all
+#    failure-attribution step mirrors the ledger and summary to the commit
+#    page, so even failures in steps without their own diagnostics (apt,
+#    limine, toolchain, checkout) are publicly attributed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +33,12 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
     || fail "$wf: shell-test failure tail is not mirrored to a public commit comment"
   grep -q 'contents: write' "$wf" \
     || fail "$wf: cargo diagnostics step lacks contents: write for commit comments"
+  grep -q -F 'echo "ok: apt-setup" >> build-step-status.log' "$wf" \
+    || fail "$wf: the apt setup step does not append to the step-status ledger"
+  grep -q 'Publish failure attribution (catch-all)' "$wf" \
+    || fail "$wf: the catch-all failure-attribution step is missing"
+  grep -q -F 'tail -n 40 build-step-status.log' "$wf" \
+    || fail "$wf: the attribution step does not publish the step-status ledger"
 done
 
 echo "test-ci-diagnostics: OK"
