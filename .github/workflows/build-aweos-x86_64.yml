@@ -30,6 +30,8 @@ permissions:
 
 jobs:
   build-and-boot-test:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -109,8 +111,6 @@ jobs:
 
       - name: Publish cargo-test failure diagnostics
         if: failure()
-        permissions:
-          contents: write
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -157,8 +157,6 @@ jobs:
 
       - name: Publish shell-test failure diagnostics
         if: failure()
-        permissions:
-          contents: write
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -284,8 +282,6 @@ jobs:
 
       - name: Publish failure attribution (catch-all)
         if: failure()
-        permissions:
-          contents: write
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
