@@ -31,8 +31,17 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
     || fail "$wf: cargo failure tail is not mirrored to a public commit comment"
   grep -q -F 'make test-shell failed on ${GITHUB_SHA}' "$wf" \
     || fail "$wf: shell-test failure tail is not mirrored to a public commit comment"
-  grep -q 'contents: write' "$wf" \
-    || fail "$wf: cargo diagnostics step lacks contents: write for commit comments"
+  # GitHub Actions does not support step-level permissions: a workflow that
+  # carries a permissions: block inside a step fails at startup before any
+  # step runs (the red state of runs #985-#987 and #1055-#1057). Write
+  # permission must therefore live at job level only.
+  if grep -qE '^        permissions:' "$wf"; then
+    fail "$wf: step-level permissions: block present (unsupported by Actions; run fails at startup)"
+  fi
+  grep -qE '^    permissions:' "$wf" \
+    || fail "$wf: job-level permissions block is missing"
+  grep -qE '^      contents: write' "$wf" \
+    || fail "$wf: job lacks contents: write for commit comments"
   grep -q -F 'echo "ok: apt-setup" >> build-step-status.log' "$wf" \
     || fail "$wf: the apt setup step does not append to the step-status ledger"
   grep -q 'Publish failure attribution (catch-all)' "$wf" \
