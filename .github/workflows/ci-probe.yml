@@ -1,0 +1,42 @@
+name: CI Startup Probe
+
+# Diagnostic only: distinguishes a runner/repository-level startup failure
+# from a workflow-file-level startup failure.
+# Runs #985-#989 (validate-userland) and #1055-#1059 (build-aweos-x86_64)
+# report Failure with no duration and no executed steps, which is the
+# startup-failure signature. The step-level permissions root cause was
+# removed in 66be5a1, the YAML diffed clean against the last executing
+# version (41cea19), yet the startup failure persisted on 66be5a1.
+# This probe has two minimal jobs:
+#   probe-echo     - no actions at all, one shell step
+#   probe-checkout - actions/checkout@v5 plus one shell step
+# If probe-echo fails too, the cause is repository/runner-level; if only
+# probe-checkout fails, the cause is an action dependency; if both pass,
+# the cause lives inside validate-userland.yml / build-aweos-x86_64.yml.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ci-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe-echo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Echo probe
+        run: echo 'AWEOS CI startup probe: the runner executed a bare shell step.'
+
+  probe-checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout probe
+        uses: actions/checkout@v5
+
+      - name: Echo after checkout
+        run: echo 'AWEOS CI startup probe: actions/checkout@v5 completed.'
