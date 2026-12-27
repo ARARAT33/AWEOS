@@ -40,6 +40,8 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
   fi
   grep -qE '^    permissions:' "$wf" \
     || fail "$wf: job-level permissions block is missing"
+  grep -qE "cron: '" "$wf" \
+    || fail "$wf: no schedule trigger (push-triggered runs startup-fail since 2026-12-23; scheduled runs execute, see docs/AI-DEVELOPMENT-LOG-2026-12-27-run.md)"
   grep -qE '^      contents: write' "$wf" \
     || fail "$wf: job lacks contents: write for commit comments"
   grep -q -F 'echo "ok: apt-setup" >> build-step-status.log' "$wf" \

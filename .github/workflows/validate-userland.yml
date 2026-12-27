@@ -2,6 +2,13 @@ name: Validate AWEOS Userland
 
 on:
   workflow_dispatch:
+  schedule:
+    # Push-triggered runs have failed at startup since 2026-12-23 for every
+    # workflow, including a minimal two-job probe (see
+    # docs/AI-DEVELOPMENT-LOG-2026-12-27-run.md), while schedule-triggered
+    # runs execute normally. This schedule keeps CI validation of master
+    # running until the push-trigger startup failure is resolved.
+    - cron: '37 */2 * * *'
   push:
     paths:
       - '.github/workflows/validate-userland.yml'
