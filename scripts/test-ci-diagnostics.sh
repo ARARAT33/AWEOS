@@ -52,4 +52,24 @@ for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-
     || fail "$wf: the attribution step does not publish the step-status ledger"
 done
 
+
+# 6. PIGGYBACK VALIDATION (2026-12-28): since 2026-12-23 push-triggered runs
+#    and newly added schedule triggers never activate, so the hourly
+#    branch-integration workflow (whose pre-existing schedule provably
+#    executes) must carry the validate-userland job: shell + Rust tests on
+#    the default-branch head, with the same fail-closed diagnostics contract.
+test -f .github/workflows/branch-integration.yml \
+  || fail "missing workflow file .github/workflows/branch-integration.yml"
+biw=".github/workflows/branch-integration.yml"
+grep -q 'validate-userland:' "$biw" \
+  || fail "$biw: the piggyback validate-userland job is missing"
+grep -q -- 'cargo test --workspace --no-fail-fast 2>&1 | tee build-cargo-test.log' "$biw" \
+  || fail "$biw: piggyback cargo test must run --no-fail-fast and tee its log"
+grep -q -- 'make test-shell 2>&1 | tee build-test-shell.log' "$biw" \
+  || fail "$biw: piggyback shell tests must tee their log"
+grep -q -F 'repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments' "$biw" \
+  || fail "$biw: piggyback failures must be mirrored to a public commit comment"
+grep -q -F 'cron: "17 * * * *"' "$biw" \
+  || fail "$biw: the hourly schedule trigger is missing (it is the only provably executing trigger)"
+
 echo "test-ci-diagnostics: OK"
