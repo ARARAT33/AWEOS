@@ -72,4 +72,22 @@ grep -q -F 'repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments' "$biw" \
 grep -q -F 'cron: "17 * * * *"' "$biw" \
   || fail "$biw: the hourly schedule trigger is missing (it is the only provably executing trigger)"
 
+
+# 7. PIGGYBACK IMAGE BUILD (2026-12-29): the same provably executing hourly
+#    workflow must also carry the full image/boot pipeline behind a daily
+#    gate, because build-aweos-x86_64.yml's own triggers cannot activate
+#    (new activation is broken in this repository since 2026-12-23).
+grep -q 'build-image-piggyback:' "$biw" \
+  || fail "$biw: the piggyback image-build job is missing"
+grep -q 'Daily run gate' "$biw" \
+  || fail "$biw: the piggyback image-build daily gate is missing"
+grep -q "steps.gate.outputs.run == 'true'" "$biw" \
+  || fail "$biw: piggyback heavy steps are not gated on the daily gate"
+grep -q -- 'AWEOS_LIMINE_CONFIG=Bootloader/x86_64/limine-ci.conf make image 2>&1 | tee build-make-image.log' "$biw" \
+  || fail "$biw: piggyback make image must run the CI limine config and tee its log"
+grep -q 'make test-qemu' "$biw" \
+  || fail "$biw: piggyback QEMU boot tests are missing"
+grep -q 'AWEOS-x86_64.iso' "$biw" \
+  || fail "$biw: piggyback release artifact verification is missing"
+
 echo "test-ci-diagnostics: OK"
