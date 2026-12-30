@@ -31,6 +31,11 @@ static void mkdir_p(const char *dir) {
     MAKE_DIR(tmp);
 }
 
+static void registry_dir_of(const char *install_root, char *out, size_t out_size) {
+    const char *root = install_root ? install_root : "";
+    snprintf(out, out_size, "%s/var/lib/awepkg", root);
+}
+
 int aosin_pkg_create(const char *output_file, aosin_pkg_type_t type, const char *name, const char *version, const char *payload_dir) {
     if (!output_file || !name || !version) return AWEOS_ERR_INVALID_PARAM;
     (void)payload_dir;
@@ -101,10 +106,9 @@ int aosin_pkg_install(const char *pkg_file, const char *install_root) {
     int res = aosin_pkg_inspect(pkg_file, &info);
     if (res != AWEOS_OK) return res;
 
-    const char *root = install_root ? install_root : "";
     char meta_dir[256];
     char meta_file[256];
-    snprintf(meta_dir, sizeof(meta_dir), "%s/var/lib/awepkg", root);
+    registry_dir_of(install_root, meta_dir, sizeof(meta_dir));
     snprintf(meta_file, sizeof(meta_file), "%s/%s.meta", meta_dir, info.header.name);
 
     mkdir_p(meta_dir);
@@ -128,9 +132,10 @@ int aosin_pkg_install(const char *pkg_file, const char *install_root) {
 
 int aosin_pkg_remove(const char *pkg_name, const char *install_root) {
     if (!pkg_name) return AWEOS_ERR_INVALID_PARAM;
-    const char *root = install_root ? install_root : "";
+    char meta_dir[256];
     char meta_file[256];
-    snprintf(meta_file, sizeof(meta_file), "%s/var/lib/awepkg/%s.meta", root, pkg_name);
+    registry_dir_of(install_root, meta_dir, sizeof(meta_dir));
+    snprintf(meta_file, sizeof(meta_file), "%s/%s.meta", meta_dir, pkg_name);
 
     if (unlink(meta_file) == 0) {
         LOGI("AOSIN Package '%s' removed successfully.", pkg_name);
@@ -144,4 +149,102 @@ int aosin_pkg_remove(const char *pkg_name, const char *install_root) {
 int aosin_pkg_verify(const char *pkg_file) {
     aosin_pkg_info_t info;
     return aosin_pkg_inspect(pkg_file, &info);
+}
+
+/* ---- Installed-package registry: discovery and enumeration ---- */
+
+static int registry_parse_meta(const char *meta_file, aosin_pkg_info_t *info) {
+    FILE *f = fopen(meta_file, "r");
+    if (!f) return AWEOS_ERR_IO;
+
+    memset(info, 0, sizeof(*info));
+
+    char line[320];
+    while (fgets(line, sizeof(line), f)) {
+        char *nl = strpbrk(line, "\r\n");
+        if (nl) *nl = 0;
+
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        const char *val = eq + 1;
+
+        if (strcmp(line, "PKG_NAME") == 0) {
+            snprintf(info->header.name, sizeof(info->header.name), "%s", val);
+        } else if (strcmp(line, "PKG_VER") == 0) {
+            snprintf(info->header.version, sizeof(info->header.version), "%s", val);
+        } else if (strcmp(line, "PKG_TYPE") == 0) {
+            info->header.pkg_type = (uint16_t)atoi(val);
+        } else if (strcmp(line, "ARCH") == 0) {
+            snprintf(info->header.arch, sizeof(info->header.arch), "%s", val);
+        } else if (strcmp(line, "ENTRYPOINT") == 0) {
+            snprintf(info->app_entrypoint, sizeof(info->app_entrypoint), "%s", val);
+        }
+    }
+    fclose(f);
+
+    if (info->header.name[0] == 0) {
+        LOGW("Registry entry has no package name: %s", meta_file);
+        return AWEOS_ERR_VERIFY;
+    }
+    info->is_installed = true;
+    return AWEOS_OK;
+}
+
+int aosin_registry_count(const char *install_root, size_t *count) {
+    if (!count) return AWEOS_ERR_INVALID_PARAM;
+    *count = 0;
+
+    char reg_dir[256];
+    registry_dir_of(install_root, reg_dir, sizeof(reg_dir));
+
+    DIR *d = opendir(reg_dir);
+    if (!d) return AWEOS_OK; /* empty registry is not an error */
+
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        size_t len = strlen(ent->d_name);
+        if (len > 5 && strcmp(ent->d_name + len - 5, ".meta") == 0) {
+            (*count)++;
+        }
+    }
+    closedir(d);
+    return AWEOS_OK;
+}
+
+int aosin_registry_list(const char *install_root, aosin_pkg_info_t *out, size_t max, size_t *written) {
+    if (!out && max > 0) return AWEOS_ERR_INVALID_PARAM;
+    if (written) *written = 0;
+
+    char reg_dir[256];
+    registry_dir_of(install_root, reg_dir, sizeof(reg_dir));
+
+    DIR *d = opendir(reg_dir);
+    if (!d) return AWEOS_OK; /* empty registry is not an error */
+
+    struct dirent *ent;
+    size_t n = 0;
+    while ((ent = readdir(d)) != NULL) {
+        size_t len = strlen(ent->d_name);
+        if (len <= 5 || strcmp(ent->d_name + len - 5, ".meta") != 0) continue;
+
+        char meta_file[320];
+        snprintf(meta_file, sizeof(meta_file), "%s/%s", reg_dir, ent->d_name);
+
+        aosin_pkg_info_t info;
+        if (registry_parse_meta(meta_file, &info) != AWEOS_OK) continue;
+
+        if (n < max) {
+            out[n] = info;
+        }
+        n++;
+    }
+    closedir(d);
+
+    if (written) *written = n < max ? n : max;
+    if (n > max) {
+        LOGW("Registry holds %zu packages, only %zu fit in the caller buffer", n, max);
+        return AWEOS_ERR_SPACE;
+    }
+    return AWEOS_OK;
 }

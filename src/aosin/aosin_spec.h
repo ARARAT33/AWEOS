@@ -37,4 +37,9 @@ int aosin_pkg_install(const char *pkg_file, const char *install_root);
 int aosin_pkg_remove(const char *pkg_name, const char *install_root);
 int aosin_pkg_verify(const char *pkg_file);
 
+/* Installed-package registry (var/lib/awepkg/*.meta):
+ * discovery and enumeration of what is installed in a given root. */
+int aosin_registry_count(const char *install_root, size_t *count);
+int aosin_registry_list(const char *install_root, aosin_pkg_info_t *out, size_t max, size_t *written);
+
 #endif /* AOSIN_SPEC_H */
