@@ -18,6 +18,7 @@ command -v "$CC_BIN" >/dev/null 2>&1 || {
     -I "$REPO_ROOT/src/core" \
     "$REPO_ROOT/src/core/archive.c" \
     "$REPO_ROOT/src/core/transaction.c" \
+    "$REPO_ROOT/src/core/iso_verify.c" \
     "$REPO_ROOT/src/core/logging.c" \
     "$REPO_ROOT/src/core/tests/test_archive.c" \
     -o "$TMP_DIR/test_archive"

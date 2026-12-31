@@ -112,6 +112,7 @@ test-shell:
 	@bash ./scripts/test-docs-build-contract.sh
 	@bash ./scripts/test-ci-diagnostics.sh
 	@bash ./scripts/test-aosin-c.sh
+	@bash ./scripts/test-core-c.sh
 
 test-qemu: iso
 	# The runner is tracked without the executable bit; invoke it through Bash.
