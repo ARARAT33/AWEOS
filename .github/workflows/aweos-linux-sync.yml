@@ -111,3 +111,165 @@ jobs:
       - name: Already synchronized
         if: steps.compare.outputs.changed == 'false'
         run: echo "No update required."
+
+  # PIGGYBACK USERLAND VALIDATION (2027-01-01): branch-integration.yml stopped
+  # executing entirely after 2026-12-28 (no scheduled run since #115; every
+  # push-triggered run in the repository dies at startup before any step, so
+  # the 2026-12-29 piggyback jobs never executed either). THIS workflow's
+  # pre-registered daily 03:23 UTC schedule is the only provably executing
+  # trigger left (bot commits 2026-12-29, 2026-12-30, 2027-01-01). The userland
+  # validation suite (Rust workspace tests + shell/C transaction tests) is
+  # therefore carried here with the full fail-closed diagnostics contract
+  # (step ledger, step-summary tails, anonymous-failure annotation, public
+  # commit-comment attribution). The sync job above stays untouched: a failure
+  # in this job never blocks or corrupts the /linux synchronization.
+  validate-userland-piggyback:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout AWEOS
+        uses: actions/checkout@v5
+
+      - name: Ledger (checkout ok)
+        run: echo "ok: checkout" >> build-step-status.log
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install native C test toolchain
+        run: |
+          set -euo pipefail
+          apt_ok=0
+          for attempt in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y build-essential pkg-config libinput-dev libxkbcommon-dev; then
+              apt_ok=1
+              break
+            fi
+            echo "WARN: apt-get attempt ${attempt} failed; retrying in 20s" >&2
+            sleep 20
+          done
+          [ "${apt_ok}" = 1 ] || { echo "ERROR: apt-get failed after 3 attempts." >&2; exit 1; }
+          echo "ok: apt-setup" >> build-step-status.log
+
+      - name: Validate repository boundary
+        run: |
+          set -euo pipefail
+          ./scripts/verify-linux-readonly.sh
+          echo "ok: linux-readonly" >> build-step-status.log
+
+      - name: Run Cargo metadata validation
+        run: |
+          cargo metadata --no-deps --format-version 1 >/dev/null
+          echo "ok: cargo-metadata" >> build-step-status.log
+
+      - name: Run Rust workspace tests
+        run: |
+          set -o pipefail
+          cargo test --workspace --no-fail-fast 2>&1 | tee build-cargo-test.log
+          echo "ok: cargo-test" >> build-step-status.log
+
+      - name: Publish cargo-test failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "FAILED: cargo-test" >> build-step-status.log || true
+          echo '## cargo test failure tail (sync piggyback)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-cargo-test.log ]; then
+            grep -nE '^error(`[[][^]]*[]]`)??:|^error:|panicked at|FAILED|test result:|could not compile|abort' build-cargo-test.log | tail -n 40 | cut -c1-400 > /tmp/aweos-cargo-errors.txt || true
+            tail -n 60 build-cargo-test.log >> "$GITHUB_STEP_SUMMARY"
+            emitted=0
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              echo "::error::$line"
+              emitted=$((emitted + 1))
+            done < /tmp/aweos-cargo-errors.txt
+            if [ "$emitted" = 0 ]; then
+              tail -n 15 build-cargo-test.log | cut -c1-400 | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$line"
+              done || true
+              echo '::error::cargo test failed but produced no known error-form lines; the raw log tail is in the step summary.'
+            fi
+          else
+            echo 'build-cargo-test.log not found.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::cargo test failed and build-cargo-test.log was not created (failure happened before tee).'
+          fi
+          {
+            echo "cargo test failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT}) [sync piggyback validation]"
+            if [ -f build-cargo-test.log ]; then
+              echo '```text'
+              tail -n 60 build-cargo-test.log | cut -c1-1000
+              echo '```'
+            else
+              echo 'build-cargo-test.log was not created (the failure happened before tee).'
+            fi
+          } > /tmp/aweos-cargo-failure-comment.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-cargo-failure-comment.md \
+            || echo '::warning::commit-comment mirroring failed; rely on the run-page annotations above.'
+
+      - name: Run shell and C transaction safety tests
+        run: |
+          set -o pipefail
+          make test-shell 2>&1 | tee build-test-shell.log
+          echo "ok: shell-tests" >> build-step-status.log
+
+      - name: Publish shell-test failure diagnostics
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "FAILED: shell-tests" >> build-step-status.log || true
+          echo '## make test-shell failure tail (sync piggyback)' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build-test-shell.log ]; then
+            tail -n 80 build-test-shell.log >> "$GITHUB_STEP_SUMMARY"
+            grep -nE 'ERROR:|FAILED|not found|failed' build-test-shell.log | tail -n 20 | cut -c1-400 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done || true
+          else
+            echo 'build-test-shell.log not found (failure happened before the shell suite).' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "make test-shell failed on ${GITHUB_SHA} (run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT}) [sync piggyback validation]"
+            if [ -f build-test-shell.log ]; then
+              echo '```text'
+              tail -n 60 build-test-shell.log | cut -c1-1000
+              echo '```'
+            else
+              echo 'build-test-shell.log was not created (the failure happened before tee).'
+            fi
+          } > /tmp/aweos-shell-failure-comment.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-shell-failure-comment.md \
+            || echo '::warning::commit-comment mirroring failed; rely on the run-page annotations above.'
+
+      - name: Publish failure attribution (catch-all)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f build-step-status.log ]; then
+            { echo '## Step ledger'; tail -n 40 build-step-status.log; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Step ledger' >> "$GITHUB_STEP_SUMMARY"
+            echo '(no ledger written: the failure happened before checkout or in the first setup steps)' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "AWEOS CI failure attribution for ${GITHUB_SHA} (sync piggyback validation, run ${GITHUB_RUN_ID}, job ${GITHUB_JOB}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo ''
+            echo 'The last ok: line is the furthest completed step; the failure occurred in the step after it.'
+            echo ''
+            echo '### Step ledger'
+            echo ''
+            echo '```text'
+            if [ -f build-step-status.log ]; then
+              tail -n 40 build-step-status.log
+            else
+              echo '(no ledger written: the failure happened before checkout or in the first setup steps)'
+            fi
+            echo '```'
+          } > /tmp/aweos-attribution.md
+          gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments" -F body=@/tmp/aweos-attribution.md \
+            || { echo '::warning::attribution commit-comment failed; emitting inline instead.'; tail -n 40 /tmp/aweos-attribution.md | cut -c1-400 | while IFS= read -r l; do [ -n "$l" ] && echo "::error::$l"; done || true; }

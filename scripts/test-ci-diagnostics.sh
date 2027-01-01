@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "ERROR: $1" >&2; exit 1; }
 
-for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-x86_64.yml; do
+for wf in .github/workflows/validate-userland.yml .github/workflows/build-aweos-x86_64.yml .github/workflows/aweos-linux-sync.yml; do
   test -f "$wf" || fail "missing workflow file $wf"
   grep -q -- 'cargo test --workspace --no-fail-fast 2>&1 | tee build-cargo-test.log' "$wf" \
     || fail "$wf: cargo test must run --no-fail-fast and tee its log"
@@ -91,3 +91,15 @@ grep -q 'AWEOS-x86_64.iso' "$biw" \
   || fail "$biw: piggyback release artifact verification is missing"
 
 echo "test-ci-diagnostics: OK"
+
+
+# 8. PIGGYBACK ON THE LINUX SYNC CARRIER (2027-01-01): branch-integration.yml
+#    stopped executing entirely after 2026-12-28 (no scheduled run since #115;
+#    every push-triggered run in the repository dies at startup before any
+#    step), so the only provably executing workflow left is
+#    aweos-linux-sync.yml (daily 03:23 UTC cron, proven by bot commits
+#    2026-12-29..2027-01-01). It must carry the sync-carrier piggyback
+#    validation job with the same fail-closed diagnostics contract (looped
+#    checks above) and keep its daily schedule trigger.
+grep -q 'validate-userland-piggyback:' "$swf" \
+  || fail "$swf: the sync-carrier piggyback validation job is missing"
